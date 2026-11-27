@@ -27,22 +27,26 @@ const persistEvents=()=>localStorage.setItem(EVENTS_KEY,JSON.stringify(events));
 let currentRoute=null,currentPoint=null,tab='main',screen='home';
 let authState='checking';
 let authError='';
+const SESSION_KEY='museum-cms-session';
+let sessionToken=sessionStorage.getItem(SESSION_KEY)||'';
 const API_BASE=(window.MUSEUM_CMS_CONFIG?.apiBaseUrl||'').replace(/\/$/,'');
 async function authRequest(path,options={}){
   if(!API_BASE)throw new Error('Вход будет доступен после подключения серверной авторизации.');
-  const res=await fetch(API_BASE+path,{...options,credentials:'include',headers:{'Accept':'application/json',...(options.body?{'Content-Type':'application/json'}:{}),...options.headers},cache:'no-store'});
+  const res=await fetch(API_BASE+path,{...options,headers:{'Accept':'application/json',...(options.body?{'Content-Type':'application/json'}:{}),...(sessionToken?{'Authorization':'Bearer '+sessionToken}:{}),...options.headers},cache:'no-store'});
   if(!res.ok){if(res.status===401||res.status===403)throw new Error('Неверный логин или пароль.');throw new Error('Не удалось связаться с сервером авторизации.');}
   return res.json().catch(()=>({}));
 }
 function loginView(){return `<div class="login-page"><div class="login-panel"><div class="login-overline">Город музыки и театров</div><h2>Вход в админ-панель приложения</h2><form id="login-form" autocomplete="on"><div class="field"><label for="cms-login">Логин</label><input id="cms-login" name="username" autocomplete="username" required autofocus></div><div class="field"><label for="cms-password">Пароль</label><input id="cms-password" name="password" type="password" autocomplete="current-password" required></div>${authError?`<p class="login-error" role="alert">${escapeHTML(authError)}</p>`:''}<button type="submit" class="btn primary login-submit">Войти</button></form></div></div>`;}
 async function checkSession(){
   authState='checking';render();
+  if(!sessionToken){authState='unauthenticated';render();return;}
   try{const response=await authRequest('/v1/admin/session');authState=response.authenticated===true?'authenticated':'unauthenticated';}
-  catch{authState='unauthenticated';}
+  catch{authState='unauthenticated';sessionToken='';sessionStorage.removeItem(SESSION_KEY);}
   render();
 }
 async function logout(){
   try{await authRequest('/v1/admin/logout',{method:'POST'});}catch(e){console.warn('Сервер не подтвердил выход',e);}
+  sessionToken='';sessionStorage.removeItem(SESSION_KEY);
   authState='unauthenticated';authError='';screen='home';render();
 }
 
@@ -132,7 +136,8 @@ document.addEventListener('submit',async e=>{
   submit.disabled=true;submit.textContent='Вход…';authError='';
   try{
     const response=await authRequest('/v1/admin/login',{method:'POST',body:JSON.stringify({username,password})});
-    if(response.authenticated!==true)throw new Error('Сервер не подтвердил авторизацию.');
+    if(response.authenticated!==true || !/^[a-f0-9]{64}$/i.test(response.token||''))throw new Error('Сервер не подтвердил авторизацию.');
+    sessionToken=response.token;sessionStorage.setItem(SESSION_KEY,sessionToken);
     authState='authenticated';screen='home';
   }catch(err){authState='unauthenticated';authError=err.message||'Ошибка входа';}
   render();
