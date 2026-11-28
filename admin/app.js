@@ -1,6 +1,6 @@
 'use strict';
-// Этап 3: интерфейс редактора с экраном входа. Серверная авторизация и хранение данных
-// будут подключены отдельно; логины и пароли не хранятся во фронтенде.
+// CMS v14: маршруты в YDB, отдельный предпросмотр, явное сохранение и публикация.
+// До подключения загрузки файлов хранятся только их имена.
 const KEY='museum-cms-prototype-v1';
 const EVENTS_KEY='museum-cms-events-v1';
 const $=s=>document.querySelector(s);
@@ -9,17 +9,14 @@ const escapeHTML=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const routeTemplate=()=>({id:uid(),name:'',shortDescription:'',intro:'',context:'',audioTitle:'',audioFileName:'',cast:[],points:[],published:false,createdAt:new Date().toISOString()});
 const eventTemplate=()=>({id:uid(),title:'',date:'',time:'',venue:'',description:'',url:'',createdAt:new Date().toISOString()});
 const pointTemplate=()=>({id:uid(),name:'',modernName:'',address:'',latitude:'',longitude:'',summary:'',audioTitle:'',audioFileName:'',lead:'',history:'',accent:'',quote:'',fact:'',photos:[]});
-let routes=[];try{const raw=JSON.parse(localStorage.getItem(KEY)||'[]');if(Array.isArray(raw))routes=raw}catch(e){console.warn('Не удалось прочитать черновики',e)}
-// Перенос старых черновиков: объединяем ранее раздельные адрес и указание на вход.
-let migratedEntrance=false;
-for(const r of routes){for(const p of (r.points||[])){
-  if(Object.prototype.hasOwnProperty.call(p,'entrance')){
-    const note=String(p.entrance||'').trim();
-    if(note && !String(p.address||'').includes(note))p.address=(String(p.address||'').trim()?String(p.address).trim()+' ('+note+')':note);
-    delete p.entrance;migratedEntrance=true;
-  }
-}}
-if(migratedEntrance)localStorage.setItem(KEY,JSON.stringify(routes));
+// Старые локальные черновики не удаляем: только резервный экспорт.
+let legacyRoutes=[];
+try {const saved=JSON.parse(localStorage.getItem(KEY)||'[]');if(Array.isArray(saved))legacyRoutes=saved;}
+catch(e){console.warn('Не удалось прочитать старый локальный архив',e)}
+// Текущие редактируемые маршруты живут только в памяти вкладки до сохранения в YDB.
+let routes=[];
+const savedSnapshots=new Map();
+let previewReturnScreen='route',previewPointId=null;
 let events=[];try{const raw=JSON.parse(localStorage.getItem(EVENTS_KEY)||'[]');if(Array.isArray(raw))events=raw}catch(e){console.warn('Не удалось прочитать афишу',e)}
 let currentEvent=null;
 const event=()=>events.find(v=>v.id===currentEvent);
@@ -30,6 +27,319 @@ let authError='';
 const SESSION_KEY='museum-cms-session';
 let sessionToken=sessionStorage.getItem(SESSION_KEY)||'';
 const API_BASE=(window.MUSEUM_CMS_CONFIG?.apiBaseUrl||'').replace(/\/$/,'');
+// Единый источник маршрутов — YDB.
+let cloudRoutes = {drafts:[], publications:[]};
+let cloudRoutesState = 'idle';
+let cloudRoutesError = '';
+const unwrapYdb = value => {
+  if (value && typeof value === 'object') {
+    if ('textValue' in value) return value.textValue;
+    if ('stringValue' in value) return value.stringValue;
+    if ('value' in value) return value.value;
+  }
+  return value;
+};
+function cloudRouteLabel(row) {
+  const raw = unwrapYdb(row?.content_json);
+  try {
+    const doc = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return doc?.name || doc?.title || String(unwrapYdb(row?.route_id) || 'Маршрут без названия');
+  } catch {
+    return String(unwrapYdb(row?.route_id) || 'Маршрут без названия');
+  }
+}
+async function loadCloudRoutes() {
+  if (authState !== 'authenticated' || cloudRoutesState === 'loading') return;
+  cloudRoutesState = 'loading';
+  cloudRoutesError = '';
+  render();
+  try {
+    if (!API_BASE) throw new Error('Не указан адрес API в config.js.');
+    const response = await fetch(API_BASE+'/v1/admin/routes', {
+      headers: {'Accept':'application/json','Authorization':'Bearer '+sessionToken},
+      cache:'no-store'
+    });
+    if (response.status === 401 || response.status === 403) {
+      throw new Error('Сессия истекла. Выйдите и войдите снова.');
+    }
+    if (!response.ok) throw new Error('API вернул ошибку '+response.status+'.');
+    const data = await response.json();
+    if (!Array.isArray(data?.drafts) || !Array.isArray(data?.publications)) {
+      throw new Error('Неожиданный формат ответа сервера.');
+    }
+    cloudRoutes = {drafts:data.drafts, publications:data.publications};
+    cloudRoutesState = 'ready';
+  } catch (error) {
+    cloudRoutesState = 'error';
+    cloudRoutesError = error?.message || 'Не удалось получить данные из YDB.';
+  }
+  if (authState === 'authenticated') render();
+}
+// Нормализуем только для проверки дубликатов, не изменяя текст редактора.
+const normalizedTitle = value => String(value ?? '').normalize('NFC').trim().replace(/\s+/g,' ').toLocaleLowerCase('ru-RU');
+function parseCloudDocument(row) {
+  try {
+    const raw = unwrapYdb(row?.content_json);
+    const doc = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return doc && typeof doc === 'object' && !Array.isArray(doc) ? doc : null;
+  } catch { return null; }
+}
+function validateRouteNames(candidate, cloud = cloudRoutes) {
+  const name = normalizedTitle(candidate.name);
+  if (!name) return 'Укажите название маршрута.';
+  const points = Array.isArray(candidate.points) ? candidate.points : [];
+  const titles = new Set();
+  for (const point of points) {
+    const pointName = normalizedTitle(point?.name);
+    if (!pointName) return 'Укажите название каждой точки маршрута.';
+    if (titles.has(pointName)) return 'В этом маршруте уже есть точка «' + point.name + '». Названия точек должны различаться.';
+    titles.add(pointName);
+  }
+  for (const row of [...cloud.drafts, ...cloud.publications]) {
+    const doc = parseCloudDocument(row);
+    const id = String(unwrapYdb(row?.route_id) ?? doc?.id ?? '');
+    if (id !== candidate.id && normalizedTitle(doc?.name ?? doc?.title) === name) {
+      return 'Маршрут с таким названием уже существует в YDB: «' + (doc.name ?? doc.title) + '».';
+    }
+  }
+  return '';
+}
+async function fetchCloudRoutesForValidation() {
+  const response = await fetch(API_BASE + '/v1/admin/routes', {
+    headers: {'Accept':'application/json','Authorization':'Bearer ' + sessionToken},
+    cache:'no-store'
+  });
+  if (!response.ok) throw new Error('Не удалось проверить названия в YDB (HTTP ' + response.status + ').');
+  const data = await response.json();
+  if (!Array.isArray(data?.drafts) || !Array.isArray(data?.publications)) throw new Error('Сервер вернул неверный формат списка маршрутов.');
+  return data;
+}
+// Новый маршрут до успешного сохранения существует только в памяти редактора.
+const pendingRouteIds = new Set();
+let savingDraft = false;
+async function saveDraftToCloud() {
+  const r = route();
+  if (!r || savingDraft) return;
+
+  // До подтверждения сервера редактируемый маршрут остаётся только в памяти.
+  if (authState !== 'authenticated' || !sessionToken) {
+    notice('Сессия истекла. Данные не отправлены в YDB. Не закрывайте страницу.');
+    return;
+  }
+  if (!API_BASE) {
+    notice('Не настроен адрес API. Не закрывайте страницу с несохранёнными данными.');
+    return;
+  }
+  if (!/^[a-zA-Z0-9_-]{1,100}$/.test(r.id)) {
+    notice('Неверный ID маршрута. Сохранение не выполнено.');
+    return;
+  }
+
+  const body = JSON.stringify(r);
+  if (new Blob([body]).size > 512 * 1024) {
+    notice('Черновик слишком большой для API (максимум 512 КБ).');
+    return;
+  }
+  savingDraft = true;
+  notice('Проверяем названия и сохраняем…');
+  try {
+    // Берём свежий список, чтобы не опираться на устаревшие данные интерфейса.
+    const cloud = await fetchCloudRoutesForValidation();
+    const validationError = validateRouteNames(r, cloud);
+    if (validationError) {
+      notice(validationError);
+      return false;
+    }
+    cloudRoutes = cloud;
+    cloudRoutesState = 'ready';
+    const response = await fetch(
+      API_BASE + '/v1/admin/routes/' + encodeURIComponent(r.id) + '/draft',
+      {
+        method: 'PUT',
+        cache: 'no-store',
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + sessionToken,
+        },
+        body,
+      }
+    );
+    let answer = null;
+    try { answer = await response.json(); } catch (_) { /* no JSON response */ }
+    if (response.status === 401 || response.status === 403) {
+      throw new Error('Сессия недействительна. Войдите заново.');
+    }
+    if (!response.ok || answer?.saved !== true || answer?.routeId !== r.id) {
+      throw new Error('Сервер не подтвердил сохранение (HTTP ' + response.status + ').');
+    }
+    pendingRouteIds.delete(r.id);
+    savedSnapshots.set(r.id, body);
+    notice('Черновик сохранён в YDB.');
+    cloudRoutesState = 'idle';
+    void loadCloudRoutes();
+    return true;
+  } catch (error) {
+    console.error('Ошибка сохранения черновика:', error);
+    notice('Ошибка YDB: ' + (error?.message || 'нет соединения') + '. Изменения не сохранены на сервере. Не закрывайте страницу.');
+    return false;
+  } finally {
+    savingDraft = false;
+  }
+}
+
+
+// Публикация возможна только для черновика, уже сохранённого в YDB.
+// Для предотвращения случайной публикации устаревшей версии сравниваем
+// содержимое редактора с актуальной серверной копией.
+let publishingRoute = false;
+async function publishRouteToCloud() {
+  const r = route();
+  if (!r || publishingRoute || savingDraft) return;
+  if (authState !== 'authenticated' || !sessionToken) {
+    notice('Сессия истекла. Войдите снова.');
+    return;
+  }
+  if (!API_BASE) { notice('Адрес API не настроен.'); return; }
+  const needsSave=pendingRouteIds.has(r.id) || savedSnapshots.get(r.id) !== JSON.stringify(r);
+  if (needsSave) {
+    if (!confirm('Есть несохранённые изменения. Сначала сохранить черновик в YDB, а затем опубликовать?')) return;
+    const saved=await saveDraftToCloud();
+    if (!saved) return;
+  }
+  if (!r.name?.trim()) { notice('Укажите название маршрута.'); return; }
+  if (!Array.isArray(r.points) || r.points.length === 0) {
+    notice('Для публикации добавьте хотя бы одну точку маршрута.');
+    return;
+  }
+  const pointTitles = new Set();
+  for (const p of r.points) {
+    const title = normalizedTitle(p?.name);
+    const lat = Number(p?.latitude);
+    const lon = Number(p?.longitude);
+    if (!title || !String(p?.address ?? '').trim() ||
+        p?.latitude == null || String(p.latitude).trim() === '' ||
+        p?.longitude == null || String(p.longitude).trim() === '' ||
+        !Number.isFinite(lat) || lat < -90 || lat > 90 ||
+        !Number.isFinite(lon) || lon < -180 || lon > 180) {
+      notice('Для публикации заполните название, адрес и корректные координаты каждой точки.');
+      return;
+    }
+    if (pointTitles.has(title)) {
+      notice('Точки одного маршрута не могут иметь одинаковые названия.');
+      return;
+    }
+    pointTitles.add(title);
+  }
+
+  publishingRoute = true;
+  notice('Проверяем актуальный черновик в YDB…');
+  try {
+    const cloud = await fetchCloudRoutesForValidation();
+    const serverRow = cloud.drafts.find(row =>
+      String(unwrapYdb(row?.route_id) ?? '') === r.id
+    );
+    if (!serverRow) {
+      throw new Error('В YDB не найден черновик. Сначала сохраните его.');
+    }
+    const serverDraft = parseCloudDocument(serverRow);
+    if (!serverDraft) throw new Error('Не удалось прочитать черновик в YDB.');
+    if (JSON.stringify(serverDraft) !== JSON.stringify(r)) {
+      throw new Error('Есть несохранённые изменения или черновик обновлён на другом устройстве. Проверьте данные и сохраните актуальную версию перед публикацией.');
+    }
+    if (!confirm('Опубликовать сохранённую версию маршрута «' + r.name + '» в YDB? Публичное приложение пока не подключено к этой таблице.')) return;
+
+    const response = await fetch(
+      API_BASE + '/v1/admin/routes/' + encodeURIComponent(r.id) + '/publish',
+      {
+        method:'POST', cache:'no-store',
+        headers:{'Accept':'application/json','Authorization':'Bearer ' + sessionToken}
+      }
+    );
+    let answer=null;
+    try { answer=await response.json(); } catch (_) { /* Ответ не JSON */ }
+    if (!response.ok || answer?.published !== true || answer?.routeId !== r.id) {
+      const messages = {
+        INCOMPLETE_ROUTE:'Не заполнены обязательные поля маршрута или нет точек.',
+        INCOMPLETE_POINT:'Проверьте названия, адреса и координаты точек.',
+        DUPLICATE_POINT_NAME:'Названия точек внутри маршрута должны быть уникальными.',
+        DRAFT_NOT_FOUND:'Черновик не найден в YDB.',
+        UNAUTHORIZED:'Сессия истекла. Войдите снова.',
+        PUBLICATION_ERROR:'Ошибка публикации на сервере. Проверьте логи функции.'
+      };
+      throw new Error(messages[answer?.error] || 'Сервер не подтвердил публикацию (HTTP ' + response.status + ').');
+    }
+    cloudRoutesState='idle';
+    void loadCloudRoutes();
+    notice('Маршрут опубликован в YDB. В PWA он появится после подключения публичного API.');
+  } catch (error) {
+    console.error('Ошибка публикации маршрута:', error);
+    notice('Не удалось опубликовать: ' + (error?.message || 'ошибка сети'));
+  } finally {
+    publishingRoute=false;
+  }
+}
+
+function cloudRoutesPanel() {
+  const status=cloudRoutesState==='loading'?'Загружаем маршруты…':cloudRoutesState==='error'?'Не удалось получить маршруты.':'Редактируемые маршруты хранятся в YDB.';
+  if(cloudRoutesState!=='ready') return `<div class="panel"><div class="space"><h3>Маршруты</h3>${button('Обновить','refresh-cloud-routes')}</div><p class="sub">${escapeHTML(status)}</p>${cloudRoutesState==='error'?`<p role="alert">${escapeHTML(cloudRoutesError)}. При ошибке сервера локальные копии не подменяют данные YDB.</p>`:''}</div>`;
+  const byId=new Map();
+  for(const entry of cloudRoutes.publications){
+    const id=String(unwrapYdb(entry?.route_id)||'');
+    if(id)byId.set(id,{id,publication:entry,draft:null});
+  }
+  for(const entry of cloudRoutes.drafts){
+    const id=String(unwrapYdb(entry?.route_id)||'');
+    if(id)byId.set(id,{...(byId.get(id)||{id,publication:null}),draft:entry});
+  }
+  const cards=[...byId.values()].map(item=>{
+    const draft=parseCloudDocument(item.draft),pub=parseCloudDocument(item.publication);
+    const name=draft?.name||pub?.name||item.id;
+    const status=!pub?'Черновик':!draft?'Опубликован (черновик отсутствует)':JSON.stringify(draft)===JSON.stringify(pub)?'Опубликован':'Есть неопубликованные изменения';
+    return `<div class="card"><div><h3>${escapeHTML(name)} <span class="pill">${escapeHTML(status)}</span></h3><div class="muted">${draft?.points?.length??pub?.points?.length??0} точек · ID: ${escapeHTML(item.id)}</div></div><div class="actions">${item.draft?button('Редактировать','open-cloud-draft:'+item.id):''}</div></div>`;
+  });
+  return `<div class="panel"><div class="space"><h3>Маршруты</h3>${button('Обновить','refresh-cloud-routes')}</div><p class="sub">${escapeHTML(status)} Один маршрут — одна карточка, даже если у него есть и черновик, и публикация.</p>${cards.length?`<div class="cards">${cards.join('')}</div>`:'<div class="empty">Маршрутов пока нет.</div>'}</div>`;
+}
+
+async function openCloudDraft(routeId) {
+  if (authState !== 'authenticated' || cloudRoutesState !== 'ready') {
+    notice('Сначала обновите список маршрутов из YDB.');
+    return;
+  }
+  const row = cloudRoutes.drafts.find(item =>
+    String(unwrapYdb(item?.route_id) ?? '') === routeId
+  );
+  if (!row) {
+    notice('Черновик не найден. Обновите список из YDB.');
+    return;
+  }
+  let doc;
+  try {
+    const raw = unwrapYdb(row.content_json);
+    doc = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc) ||
+        doc.id !== routeId || typeof doc.name !== 'string' ||
+        !Array.isArray(doc.points) || !Array.isArray(doc.cast)) {
+      throw new Error('неверная структура черновика');
+    }
+  } catch (error) {
+    console.error('Ошибка чтения серверного черновика:', error);
+    notice('Не удалось открыть: повреждены данные черновика в YDB.');
+    return;
+  }
+  // Серверная версия всегда является источником истины; локальные архивы не подмешиваем.
+  const localIndex=routes.findIndex(item=>item.id===routeId);
+  const copy=JSON.parse(JSON.stringify(doc));
+  if(localIndex===-1)routes.push(copy);else routes[localIndex]=copy;
+  savedSnapshots.set(routeId,JSON.stringify(copy));
+  currentRoute = routeId;
+  currentPoint = null;
+  tab = 'main';
+  screen = 'route';
+  render();
+  notice('Маршрут загружен из YDB.');
+}
+
 async function authRequest(path,options={}){
   if(!API_BASE)throw new Error('Вход будет доступен после подключения серверной авторизации.');
   const res=await fetch(API_BASE+path,{...options,headers:{'Accept':'application/json',...(options.body?{'Content-Type':'application/json'}:{}),...(sessionToken?{'Authorization':'Bearer '+sessionToken}:{}),...options.headers},cache:'no-store'});
@@ -47,10 +357,26 @@ async function checkSession(){
 async function logout(){
   try{await authRequest('/v1/admin/logout',{method:'POST'});}catch(e){console.warn('Сервер не подтвердил выход',e);}
   sessionToken='';sessionStorage.removeItem(SESSION_KEY);
-  authState='unauthenticated';authError='';screen='home';render();
+  authState='unauthenticated';authError='';screen='home';cloudRoutes={drafts:[],publications:[]};cloudRoutesState='idle';render();
 }
 
-const persist=()=>localStorage.setItem(KEY,JSON.stringify(routes));
+// Изменения маршрута не записываются в localStorage: только явно в YDB.
+const persist=()=>{};
+function routeHasChanges(){
+  const r=route();
+  return !!r && (pendingRouteIds.has(r.id) || savedSnapshots.get(r.id)!==JSON.stringify(r));
+}
+function leavePendingRoute(){
+  if(!routeHasChanges())return true;
+  if(savingDraft||publishingRoute){notice('Операция с YDB ещё выполняется.');return false;}
+  if(!confirm('Изменения не сохранены в YDB. Выйти без сохранения?'))return false;
+  const id=currentRoute;
+  routes=routes.filter(r=>r.id!==id);
+  savedSnapshots.delete(id);
+  pendingRouteIds.delete(id);
+  currentRoute=null;
+  return true;
+}
 const route=()=>routes.find(r=>r.id===currentRoute);
 const point=()=>route()?.points.find(p=>p.id===currentPoint);
 const button=(text,act,cls='')=>`<button type="button" class="btn ${cls}" data-action="${act}">${text}</button>`;
@@ -69,10 +395,31 @@ function render(){const app=$('#app');
   if(authState==='checking'){app.innerHTML='<div class="login-page"><p class="muted">Проверка сессии…</p></div>';return;}
   if(authState!=='authenticated'){app.innerHTML=loginView();return;}
 if(screen==='events'){app.innerHTML=eventsList();return}if(screen==='event'){const e=event();if(!e){screen='events';render();return}app.innerHTML=eventEditor(e);return} if(screen==='home'){app.innerHTML=`<div class="shell"><h2>Редактор материалов</h2><p class="sub">Выберите раздел для редактирования.</p><div class="two"><div class="panel"><h3>Маршруты</h3><p class="sub">Точки, истории, фотографии и аудиоспектакли.</p>${button('Открыть маршруты','routes','primary')}</div><div class="panel"><h3>Афиша</h3><p class="sub">Мероприятия, даты, площадки и ссылки.</p>${button('Открыть афишу','events','primary')}</div></div></div>`;return}
-if(screen==='routes'){app.innerHTML=`<div class="shell"><div class="crumb"><button data-action="home">Главная</button> / Маршруты</div><div class="toolbar"><div><h2>Маршруты</h2><p class="sub">Черновики в этом браузере: ${routes.length}</p></div>${button('＋ Новый маршрут','new-route','primary')}</div>${routes.length?`<div class="cards">${routes.map(r=>`<div class="card"><div><h3>${escapeHTML(r.name||'Без названия')}<span class="pill">Локальный черновик</span></h3><div class="muted">${r.points.length} ${plural(r.points.length,'точка','точки','точек')} · ${r.cast.length} действующих лиц</div></div><div class="actions">${button('Редактировать','edit-route:'+r.id)}${button('Удалить','delete-route:'+r.id,'danger')}</div></div>`).join('')}</div>`:'<div class="empty">Маршрутов ещё нет. Создайте первый черновик.</div>'}<div class="footerbar"><span class="muted">Локальные данные не синхронизируются между устройствами.</span>${button('Экспорт черновиков (JSON)','export')}</div></div>`;return}
+if(screen==='routes'){
+ app.innerHTML=`<div class="shell"><div class="crumb"><button data-action="home">Главная</button> / Маршруты</div><div class="toolbar"><div><h2>Маршруты</h2><p class="sub">CMS v14 · материалы сохраняются в YDB</p></div>${button('＋ Новый маршрут','new-route','primary')}</div>${cloudRoutesPanel()}<div class="footerbar"><span class="muted">Старые локальные черновики скрыты и не используются. Резервный архив не удалён.</span><div class="actions">${legacyRoutes.length?button('Экспорт старого архива (JSON)','export-legacy'):''}</div></div></div>`;
+ return;
+}
 const r=route();if(!r){screen='routes';render();return}
-if(screen==='point'){const p=point();if(!p){screen='route';render();return}app.innerHTML=`<div class="shell"><div class="crumb"><button data-action="routes">Маршруты</button> / <button data-action="back-route">${escapeHTML(r.name||'Без названия')}</button> / Точка</div><div class="toolbar"><div><h2>${escapeHTML(p.name||'Новая точка')}</h2><p class="sub">Редактор точки маршрута</p></div>${button('← К маршруту','back-route')}</div><div class="panel"><h3>Карточка на карте</h3><div class="two">${input('Историческое название','name',p.name,'', {required:true})}${input('Современное название','modernName',p.modernName)}</div><div class="two">${input('Адрес (при необходимости укажите, где вход)','address',p.address,'Например: ул. Зодчего Росси, д. 2, литера А (вход со стороны пл. Островского)',{required:true})}</div>${coordinatesControl(p)}${input('Краткое описание','summary',p.summary,'Текст до «Читать далее»',{large:true,required:true})}<hr class="separator"><h3>Аудиофрагмент точки</h3>${input('Название акта','audioTitle',p.audioTitle)}${mediaControl('Аудиофайл','audioFileName',p.audioFileName)}</div><div class="panel"><h3>Подробная информация (i)</h3>${input('Вступительный абзац истории места','lead',p.lead,'В приложении отображается полужирным',{large:true,required:true})}${input('Основной текст истории','history',p.history,'Разделяйте абзацы пустой строкой',{large:true,rows:6,required:true})}${input('Завершающий акцент истории места','accent',p.accent,'Необязательный финал; отображается курсивом',{large:true})}${input('Цитата','quote',p.quote,'Необязательно',{large:true})}${input('Интересный факт','fact',p.fact,'Необязательно',{large:true})}</div><div class="panel"><div class="space"><h3>Фотогалерея</h3>${button('＋ Добавить фотографию','add-photo')}</div><p class="sub">Для каждой фотографии предусмотрены отдельная подпись и источник. Загрузка файлов в облако появится после подключения API.</p>${p.photos.length?p.photos.map((f,i)=>`<div class="item"><div style="flex:1"><strong>Фотография ${i+1}</strong>${mediaControl('Фотография','photo:'+i+':fileName',f.fileName,'image/*')}${input('Подпись','photo:'+i+':caption',f.caption)}${input('Атрибуция / источник','photo:'+i+':credit',f.credit)}</div><div class="actions">${button('↑','photo-up:'+i,'small')}${button('↓','photo-down:'+i,'small')}${button('Удалить','photo-delete:'+i,'small danger')}</div></div>`).join(''):'<p class="muted">Фотографий пока нет. В PWA пустая галерея не показывается.</p>'}</div><div class="panel"><h3>Предпросмотр текстовых блоков</h3><div class="preview"><h3>${escapeHTML(p.name||'Название точки')}</h3><p>${escapeHTML(p.modernName)}</p><p>${escapeHTML(p.summary)}</p><hr class="separator"><p class="lead">${escapeHTML(p.lead)}</p>${escapeHTML(p.history).split(/\n\s*\n/).map(t=>`<p>${t.replace(/\n/g,'<br>')}</p>`).join('')}<p class="accent">${escapeHTML(p.accent)}</p>${p.quote?`<h4>Цитата</h4><p>${escapeHTML(p.quote)}</p>`:''}${p.fact?`<h4>Интересный факт</h4><p>${escapeHTML(p.fact)}</p>`:''}</div><p class="muted">Упрощённый предпросмотр содержания, не точная копия PWA.</p></div><div class="footerbar"><span class="muted">Изменения сохраняются автоматически в браузере.</span><div class="actions">${button('← К маршруту','back-route')}${button('Сохранить черновик','save','primary')}</div></div></div>`;return}
-app.innerHTML=`<div class="shell"><div class="crumb"><button data-action="routes">Маршруты</button> / ${escapeHTML(r.name||'Новый маршрут')}</div><div class="toolbar"><div><h2>${escapeHTML(r.name||'Новый маршрут')}</h2><p class="sub">Локальный черновик · ${r.points.length} точек</p></div>${button('← К списку','routes')}</div><div class="tabs">${[['main','Кратко о маршруте'],['about','Контекст маршрута'],['points','Точки']].map(([v,t])=>`<button class="tab ${tab===v?'active':''}" data-action="tab:${v}">${t}</button>`).join('')}</div>${tab==='main'?`<div class="panel"><h3>Кратко о маршруте</h3>${input('Название маршрута','name',r.name,'',{required:true})}${input('Кратко о маршруте','shortDescription',r.shortDescription,'Описание в общем списке маршрутов',{large:true,rows:5})}</div>`:tab==='about'?`<div class="panel"><h3>Контекст маршрута</h3>${input('Вступительный текст','intro',r.intro,'Вступление в «Узнать больше»',{large:true,rows:4})}${input('Контекст маршрута','context',r.context,'Историко-культурный рассказ',{large:true,rows:6})}<div class="notes">Начало: <strong>${escapeHTML(r.points[0]?.name||'Пока не задано')}</strong><br>Завершение: <strong>${escapeHTML(r.points.at(-1)?.name||'Пока не задано')}</strong><br>Вычисляются по порядку точек.</div><hr class="separator"><h3>Общий аудиоспектакль</h3>${input('Название аудиоспектакля','audioTitle',r.audioTitle)}${mediaControl('Аудиофайл маршрута','audioFileName',r.audioFileName)}</div><div class="panel"><div class="space"><h3>Действующие лица</h3>${button('＋ Добавить','add-cast')}</div>${r.cast.length?r.cast.map((c,i)=>`<div class="item"><div style="flex:1"><strong>Персонаж ${i+1}</strong>${input('Имя','cast:'+i+':name',c.name)}${input('Текст о персонаже','cast:'+i+':text',c.text,'',{large:true})}<div class="two">${mediaControl('Аватар персонажа','cast:'+i+':avatar',c.avatar,'image/*')}${mediaControl('Архивная фотография','cast:'+i+':photo',c.photo,'image/*')}</div>${input('Подпись к архивной фотографии','cast:'+i+':caption',c.caption)}</div><div class="actions">${button('↑','cast-up:'+i,'small')}${button('↓','cast-down:'+i,'small')}${button('Удалить','cast-delete:'+i,'small danger')}</div></div>`).join(''):'<p class="muted">Персонажей пока нет.</p>'}</div>`:`<div class="panel"><div class="space"><h3>Точки маршрута</h3>${button('＋ Добавить точку','add-point','primary')}</div><p class="sub">Порядок определяет начало, конец и последовательность прохождения маршрута.</p>${r.points.length?r.points.map((p,i)=>`<div class="item"><div><span class="number">ТОЧКА ${String(i+1).padStart(2,'0')}</span><br><strong>${escapeHTML(p.name||'Без названия')}</strong><div class="muted">${escapeHTML(p.address||'Адрес не указан')}</div></div><div class="actions">${button('↑','point-up:'+p.id,'small')}${button('↓','point-down:'+p.id,'small')}${button('Открыть','edit-point:'+p.id,'small')}${button('Удалить','delete-point:'+p.id,'small danger')}</div></div>`).join(''):'<p class="muted">В маршруте пока нет точек.</p>'}</div>`}<div class="footerbar"><span class="muted">Публикация недоступна до подключения защищённого API.</span><div class="actions">${button('Сохранить черновик','save')}${button('Опубликовать','publish','primary')}</div></div></div>`;
+if(screen==='preview'){app.innerHTML=routePreview(r);return;}
+if(screen==='point'){const p=point();if(!p){screen='route';render();return}app.innerHTML=`<div class="shell"><div class="crumb"><button data-action="routes">Маршруты</button> / <button data-action="back-route">${escapeHTML(r.name||'Без названия')}</button> / Точка</div><div class="toolbar"><div><h2>${escapeHTML(p.name||'Новая точка')}</h2><p class="sub">Редактор точки маршрута</p></div>${button('← К маршруту','back-route')}</div><div class="panel"><h3>Карточка на карте</h3><div class="two">${input('Историческое название','name',p.name,'Название должно быть уникальным внутри этого маршрута.', {required:true})}${input('Современное название','modernName',p.modernName)}</div><div class="two">${input('Адрес (при необходимости укажите, где вход)','address',p.address,'Например: ул. Зодчего Росси, д. 2, литера А (вход со стороны пл. Островского)',{required:true})}</div>${coordinatesControl(p)}${input('Краткое описание','summary',p.summary,'Текст до «Читать далее»',{large:true,required:true})}<hr class="separator"><h3>Аудиофрагмент точки</h3>${input('Название акта','audioTitle',p.audioTitle)}${mediaControl('Аудиофайл','audioFileName',p.audioFileName)}</div><div class="panel"><h3>Подробная информация (i)</h3>${input('Вступительный абзац истории места','lead',p.lead,'В приложении отображается полужирным',{large:true,required:true})}${input('Основной текст истории','history',p.history,'Разделяйте абзацы пустой строкой',{large:true,rows:6,required:true})}${input('Завершающий акцент истории места','accent',p.accent,'Необязательный финал; отображается курсивом',{large:true})}${input('Цитата','quote',p.quote,'Необязательно',{large:true})}${input('Интересный факт','fact',p.fact,'Необязательно',{large:true})}</div><div class="panel"><div class="space"><h3>Фотогалерея</h3>${button('＋ Добавить фотографию','add-photo')}</div><p class="sub">Для каждой фотографии предусмотрены отдельная подпись и источник. Загрузка файлов в облако появится после подключения API.</p>${p.photos.length?p.photos.map((f,i)=>`<div class="item"><div style="flex:1"><strong>Фотография ${i+1}</strong>${mediaControl('Фотография','photo:'+i+':fileName',f.fileName,'image/*')}${input('Подпись','photo:'+i+':caption',f.caption)}${input('Атрибуция / источник','photo:'+i+':credit',f.credit)}</div><div class="actions">${button('↑','photo-up:'+i,'small')}${button('↓','photo-down:'+i,'small')}${button('Удалить','photo-delete:'+i,'small danger')}</div></div>`).join(''):'<p class="muted">Фотографий пока нет. В PWA пустая галерея не показывается.</p>'}</div><div class="footerbar"><span class="muted">Сохраните изменения в YDB. Только после публикации их увидят посетители (после подключения PWA).</span><div class="actions">${button('Предпросмотр','preview')}${button('Сохранить черновик','save','primary')}</div></div></div>`;return}
+app.innerHTML=`<div class="shell"><div class="crumb"><button data-action="routes">Маршруты</button> / ${escapeHTML(r.name||'Новый маршрут')}</div><div class="toolbar"><div><h2>${escapeHTML(r.name||'Новый маршрут')}</h2><p class="sub">${pendingRouteIds.has(r.id)?'Новый, ещё не сохранён в YDB':'Черновик'} · ${r.points.length} точек</p></div>${button('← К списку','routes')}</div><div class="tabs">${[['main','Кратко о маршруте'],['about','Контекст маршрута'],['points','Точки']].map(([v,t])=>`<button class="tab ${tab===v?'active':''}" data-action="tab:${v}">${t}</button>`).join('')}</div>${tab==='main'?`<div class="panel"><h3>Кратко о маршруте</h3>${input('Название маршрута','name',r.name,'Название должно быть уникальным среди всех маршрутов.',{required:true})}${input('Кратко о маршруте','shortDescription',r.shortDescription,'Описание в общем списке маршрутов',{large:true,rows:5})}</div>`:tab==='about'?`<div class="panel"><h3>Контекст маршрута</h3>${input('Вступительный текст','intro',r.intro,'Вступление в «Узнать больше»',{large:true,rows:4})}${input('Контекст маршрута','context',r.context,'Историко-культурный рассказ',{large:true,rows:6})}<div class="notes">Начало: <strong>${escapeHTML(r.points[0]?.name||'Пока не задано')}</strong><br>Завершение: <strong>${escapeHTML(r.points.at(-1)?.name||'Пока не задано')}</strong><br>Вычисляются по порядку точек.</div><hr class="separator"><h3>Общий аудиоспектакль</h3>${input('Название аудиоспектакля','audioTitle',r.audioTitle)}${mediaControl('Аудиофайл маршрута','audioFileName',r.audioFileName)}</div><div class="panel"><div class="space"><h3>Действующие лица</h3>${button('＋ Добавить','add-cast')}</div>${r.cast.length?r.cast.map((c,i)=>`<div class="item"><div style="flex:1"><strong>Персонаж ${i+1}</strong>${input('Имя','cast:'+i+':name',c.name)}${input('Текст о персонаже','cast:'+i+':text',c.text,'',{large:true})}${input('Актёр озвучивания (необязательно)','cast:'+i+':voiceActor',c.voiceActor||'')}<div class="two">${mediaControl('Аватар персонажа','cast:'+i+':avatar',c.avatar,'image/*')}${mediaControl('Архивная фотография','cast:'+i+':photo',c.photo,'image/*')}</div>${input('Подпись к архивной фотографии','cast:'+i+':caption',c.caption)}</div><div class="actions">${button('↑','cast-up:'+i,'small')}${button('↓','cast-down:'+i,'small')}${button('Удалить','cast-delete:'+i,'small danger')}</div></div>`).join(''):'<p class="muted">Персонажей пока нет.</p>'}</div>`:`<div class="panel"><div class="space"><h3>Точки маршрута</h3>${button('＋ Добавить точку','add-point','primary')}</div><p class="sub">Порядок определяет начало, конец и последовательность прохождения маршрута.</p>${r.points.length?r.points.map((p,i)=>`<div class="item"><div><span class="number">ТОЧКА ${String(i+1).padStart(2,'0')}</span><br><strong>${escapeHTML(p.name||'Без названия')}</strong><div class="muted">${escapeHTML(p.address||'Адрес не указан')}</div></div><div class="actions">${button('↑','point-up:'+p.id,'small')}${button('↓','point-down:'+p.id,'small')}${button('Открыть','edit-point:'+p.id,'small')}${button('Удалить','delete-point:'+p.id,'small danger')}</div></div>`).join(''):'<p class="muted">В маршруте пока нет точек.</p>'}</div>`}<div class="footerbar"><span class="muted">«Сохранить черновик» — не видно посетителям. «Опубликовать» — закрепить сохранённую версию; при несохранённых правках предложим сохранить и опубликовать. Публичное PWA пока не подключено.</span><div class="actions">${button('Предпросмотр','preview')}${button('Сохранить черновик','save')}${button('Опубликовать','publish','primary')}</div></div></div>`;
+}
+function previewParas(value){
+ return String(value||'').trim().split(/\n\s*\n/).filter(Boolean).map(block=>`<p>${escapeHTML(block).replace(/\n/g,'<br>')}</p>`).join('');
+}
+function routePreview(r){
+ const points=Array.isArray(r.points)?r.points:[];
+ const current=points.find(p=>p.id===previewPointId)||points[0];
+ const cast=Array.isArray(r.cast)?r.cast:[];
+ const routePhoto=(f)=>`<div class="item"><div><strong>${escapeHTML(f.caption||f.fileName||'Фотография')}</strong>${f.credit?`<p class="muted">${escapeHTML(f.credit)}</p>`:''}<p class="hint">Изображение появится после подключения облачного хранилища.</p></div></div>`;
+ return `<div class="shell"><div class="crumb"><button data-action="preview-back">← Вернуться к редактору</button> / Предпросмотр</div>
+ <div class="toolbar"><div><h2>${escapeHTML(r.name||'Маршрут без названия')}</h2><p class="sub">Предпросмотр черновика — посетителям не виден. Данные из текущего редактора, в том числе несохранённые.</p></div>${button('← В редактор','preview-back')}</div>
+ <div class="panel"><p class="muted">ГОРОД МУЗЫКИ И ТЕАТРОВ</p><h2>${escapeHTML(r.name||'Название маршрута')}</h2>${previewParas(r.shortDescription)}${r.intro?`<h3>О маршруте</h3>${previewParas(r.intro)}`:''}${r.context?`<h3>Контекст маршрута</h3>${previewParas(r.context)}`:''}
+ ${r.audioTitle?`<div class="notes"><strong>Аудиоспектакль:</strong> ${escapeHTML(r.audioTitle)}${r.audioFileName?` · ${escapeHTML(r.audioFileName)}`:''}<p class="hint">Аудиофайл пока не загружается в облако.</p></div>`:''}</div>
+ ${cast.length?`<div class="panel"><h3>Действующие лица</h3>${cast.map(c=>`<div class="item"><div><h3>${escapeHTML(c.name||'Без имени')}</h3>${c.voiceActor?`<p class="muted">Озвучивает: ${escapeHTML(c.voiceActor)}</p>`:''}${previewParas(c.text)}${c.caption?`<p class="muted">${escapeHTML(c.caption)}</p>`:''}</div></div>`).join('')}</div>`:''}
+ <div class="panel"><h3>Точки маршрута (${points.length})</h3>${points.length?`<div class="tabs">${points.map((p,i)=>`<button class="tab ${p===current?'active':''}" data-action="preview-point:${escapeHTML(p.id)}">${i+1}. ${escapeHTML(p.name||'Без названия')}</button>`).join('')}</div>`:'<p class="muted">Точки ещё не добавлены.</p>'}
+ ${current?`<div class="preview"><p class="muted">${escapeHTML(current.address||'Адрес не указан')}</p><h2>${escapeHTML(current.name||'Точка без названия')}</h2>${current.modernName?`<p>${escapeHTML(current.modernName)}</p>`:''}${previewParas(current.summary)}${current.audioTitle?`<p class="muted">Аудиофрагмент: ${escapeHTML(current.audioTitle)}</p>`:''}<hr class="separator">${current.lead?`<div class="lead">${previewParas(current.lead)}</div>`:''}${previewParas(current.history)}${current.accent?`<p class="accent">${escapeHTML(current.accent)}</p>`:''}${current.quote?`<h3>Цитата</h3><blockquote>${previewParas(current.quote)}</blockquote>`:''}${current.fact?`<h3>Интересный факт</h3>${previewParas(current.fact)}`:''}${current.photos?.length?`<h3>Фотогалерея</h3>${current.photos.map(routePhoto).join('')}`:''}</div>`:''}
+ </div><div class="footerbar"><span class="muted">Это макет контента, а не точная копия навигации и карты PWA.</span>${button('Вернуться к редактированию','preview-back','primary')}</div></div>`;
 }
 function mediaControl(label,key,val,accept='audio/*'){
   return `<div class="field"><label>${escapeHTML(label)}</label><input type="file" accept="${accept}" data-file="${escapeHTML(key)}"><span class="hint">${val?'Указан файл: '+escapeHTML(val)+'. ':''}Сейчас сохраняется только название файла, не само изображение или аудио. Фактическая загрузка появится после подключения облачного хранилища.</span></div>`;
@@ -119,12 +466,12 @@ document.addEventListener('change',e=>{
   persist();notice('Имя файла сохранено; содержимое файла пока не загружается');
 });
 document.addEventListener('input',e=>{if(e.target.hasAttribute('data-coordinates'))e.target.setCustomValidity('')});
-document.addEventListener('click',e=>{const el=e.target.closest('[data-action]');if(!el)return;if(el.dataset.action==='logout'){void logout();return;}if(authState!=='authenticated')return;const [action,arg]=el.dataset.action.split(':');const r=route();switch(action){case'home':screen='home';break;case'routes':screen='routes';break;
-case'events':screen='events';break;
+document.addEventListener('click',e=>{const el=e.target.closest('[data-action]');if(!el)return;if(el.dataset.action==='logout'){void logout();return;}if(authState!=='authenticated')return;const [action,arg]=el.dataset.action.split(':');const r=route();switch(action){case'home':if (!leavePendingRoute()) return;screen='home';break;case'routes':if (!leavePendingRoute()) return;screen='routes';void loadCloudRoutes();break;case'refresh-cloud-routes':void loadCloudRoutes();break;case'open-cloud-draft':if (!leavePendingRoute()) return;void openCloudDraft(arg);return;
+case'events':if (!leavePendingRoute()) return;screen='events';break;
 case'new-event':{const v=eventTemplate();events.push(v);currentEvent=v.id;persistEvents();screen='event';break}
 case'edit-event':currentEvent=arg;screen='event';break;
 case'delete-event':if(confirm('Удалить мероприятие из черновиков афиши?')){events=events.filter(v=>v.id!==arg);persistEvents()}break;
-case'save-event':{const v=event();if(!v)return;const missing=[['Название',v.title],['Дата',v.date],['Время',v.time],['Площадка',v.venue],['Краткое описание',v.description]].filter(x=>!String(x[1]||'').trim());if(missing.length){notice('Заполните: '+missing.map(x=>x[0]).join(', '));return}if(v.url&& !/^https?:\/\/[^\s]+$/i.test(v.url)){notice('Ссылка должна начинаться с https:// или http://');return}persistEvents();notice('Событие сохранено в этом браузере');return} case'new-route':{const v=routeTemplate();routes.push(v);currentRoute=v.id;screen='route';tab='main';persist();break}case'edit-route':currentRoute=arg;screen='route';tab='main';break;case'delete-route':if(confirm('Удалить локальный черновик маршрута со всеми точками?')){routes=routes.filter(v=>v.id!==arg);persist()}break;case'back-route':screen='route';tab='points';break;case'tab':tab=arg;break;case'add-point':{const p=pointTemplate();r.points.push(p);currentPoint=p.id;persist();screen='point';break}case'edit-point':currentPoint=arg;screen='point';break;case'delete-point':if(confirm('Удалить эту точку из локального черновика?')){r.points=r.points.filter(p=>p.id!==arg);persist()}break;case'point-up':move(r.points,r.points.findIndex(p=>p.id===arg),-1);persist();break;case'point-down':move(r.points,r.points.findIndex(p=>p.id===arg),1);persist();break;case'add-cast':r.cast.push({name:'',text:'',avatar:'',photo:'',caption:''});persist();break;case'cast-up':move(r.cast,+arg,-1);persist();break;case'cast-down':move(r.cast,+arg,1);persist();break;case'cast-delete':if(confirm('Удалить персонажа?')){r.cast.splice(+arg,1);persist()}break;case'add-photo':point().photos.push({fileName:'',caption:'',credit:''});persist();break;case'photo-up':move(point().photos,+arg,-1);persist();break;case'photo-down':move(point().photos,+arg,1);persist();break;case'photo-delete':if(confirm('Удалить фотографию из черновика?')){point().photos.splice(+arg,1);persist()}break;case'save':persist();notice('Черновик сохранён в этом браузере');return;case'publish':notice('Публикация станет доступна после подключения API и авторизации');return;case'export':{const blob=new Blob([JSON.stringify({schemaVersion:2,exportedAt:new Date().toISOString(),routes,events},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='museum-cms-data.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return}default:return}render()});
+case'save-event':{const v=event();if(!v)return;const missing=[['Название',v.title],['Дата',v.date],['Время',v.time],['Площадка',v.venue],['Краткое описание',v.description]].filter(x=>!String(x[1]||'').trim());if(missing.length){notice('Заполните: '+missing.map(x=>x[0]).join(', '));return}if(v.url&& !/^https?:\/\/[^\s]+$/i.test(v.url)){notice('Ссылка должна начинаться с https:// или http://');return}persistEvents();notice('Событие сохранено в этом браузере');return} case'new-route':{if (!leavePendingRoute()) return;const v=routeTemplate();routes.push(v);pendingRouteIds.add(v.id);currentRoute=v.id;screen='route';tab='main';notice('Новый маршрут временный: появится в списке только после успешного сохранения в YDB.');break}case'edit-route':notice('Открывайте маршрут из списка YDB.');return;case'delete-route':if(confirm('Удалить локальный черновик маршрута со всеми точками?')){routes=routes.filter(v=>v.id!==arg);pendingRouteIds.delete(arg);persist()}break;case'back-route':screen='route';tab='points';break;case'preview':previewReturnScreen=screen;previewPointId=currentPoint;screen='preview';break;case'preview-back':screen=previewReturnScreen;break;case'preview-point':previewPointId=arg;break;case'tab':tab=arg;break;case'add-point':{const p=pointTemplate();r.points.push(p);currentPoint=p.id;persist();screen='point';break}case'edit-point':currentPoint=arg;screen='point';break;case'delete-point':if(confirm('Удалить эту точку из локального черновика?')){r.points=r.points.filter(p=>p.id!==arg);persist()}break;case'point-up':move(r.points,r.points.findIndex(p=>p.id===arg),-1);persist();break;case'point-down':move(r.points,r.points.findIndex(p=>p.id===arg),1);persist();break;case'add-cast':r.cast.push({name:'',text:'',voiceActor:'',avatar:'',photo:'',caption:''});persist();break;case'cast-up':move(r.cast,+arg,-1);persist();break;case'cast-down':move(r.cast,+arg,1);persist();break;case'cast-delete':if(confirm('Удалить персонажа?')){r.cast.splice(+arg,1);persist()}break;case'add-photo':point().photos.push({fileName:'',caption:'',credit:''});persist();break;case'photo-up':move(point().photos,+arg,-1);persist();break;case'photo-down':move(point().photos,+arg,1);persist();break;case'photo-delete':if(confirm('Удалить фотографию из черновика?')){point().photos.splice(+arg,1);persist()}break;case'save':void saveDraftToCloud();return;case'publish':void publishRouteToCloud();return;case'export-legacy':{const blob=new Blob([JSON.stringify({schemaVersion:2,exportedAt:new Date().toISOString(),routes:legacyRoutes,events},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='museum-cms-legacy-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return}case'export':{const blob=new Blob([JSON.stringify({schemaVersion:2,exportedAt:new Date().toISOString(),routes:routes.filter(r=>!pendingRouteIds.has(r.id)),events},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='museum-cms-data.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return}default:return}render()});
 document.addEventListener('submit',async e=>{
   if(e.target.id!=='login-form')return;
   e.preventDefault();
