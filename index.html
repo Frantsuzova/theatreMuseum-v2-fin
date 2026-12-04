@@ -1,14 +1,14 @@
 <!doctype html>
 <html lang="ru">
 <head>
-  <meta name="app-build" content="watercolor-v83" />
+  <meta name="app-build" content="watercolor-v90" />
   <meta name="yandex-maps-api-key" content="" />
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#962e2a" />
   <title>Город музыки и театров</title>
   <link rel="manifest" href="./manifest.webmanifest?v=watercolor-83" />
-  <link rel="stylesheet" href="./styles.css?v=watercolor-83" />
+  <link rel="stylesheet" href="./styles.css?v=watercolor-87" />
   <link rel="stylesheet" href="./routes.css?v=watercolor-83" />
 </head>
 <body>
@@ -102,13 +102,16 @@
       </header>
       <div class="map-area" id="mapArea">
         <div id="ymap"></div>
-        <div class="map-loader hidden" id="mapLoader" role="status" aria-live="polite">Загрузка карты…</div>
-        <div class="route-status" id="routeStatus" hidden></div>
         <div class="map-cinema"></div>
         <button class="geo-action" id="geoAction" type="button" aria-label="Показать мою геолокацию"><span>⌖</span></button>
         <div class="map-credit-mask"></div>
       </div>
-      <div class="map-context" id="mapContext"><button type="button" class="map-context-route" id="contextRouteLink" aria-label="Открыть информацию о выбранном маршруте"><span class="map-context-route-title"><small>Ваш маршрут</small><b id="contextRoute">01</b></span><span class="map-context-point" id="pointCounter">Точка 1 из 2</span></button><span class="map-context-address"><small>Адрес точки</small><strong id="contextAddress">Загородный проспект, 28</strong></span></div>
+      <div class="map-context" id="mapContext">
+        <button type="button" class="map-context-route" id="contextRouteLink" aria-label="Открыть информацию о выбранном маршруте"><span class="map-context-route-title"><small>Ваш маршрут</small><b id="contextRoute">01</b></span><span class="map-context-point" id="pointCounter">Точка 1 из 2</span></button>
+        <span class="map-context-address"><small>Адрес точки</small><strong id="contextAddress">Загородный проспект, 28</strong></span>
+        <div class="map-feedback" id="mapFeedback" role="status" aria-live="polite" hidden></div>
+        <a class="map-data-credit" id="mapDataCredit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" hidden>© OpenStreetMap</a>
+      </div>
       <section class="point-sheet closed" id="pointSheet">
         <div class="sheet-topbar">
           <button class="sheet-toggle" id="sheetToggle" type="button" aria-label="Развернуть карточку"><svg class="sheet-chevron" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 15 6-6 6 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sheet-toggle-caption">Развернуть</span></button>
@@ -440,6 +443,9 @@
       </div>
     </aside>
 <dialog class="cast-photo-dialog" id="castPhotoDialog" aria-label="Архивная фотография"><button class="cast-photo-close" type="button" aria-label="Закрыть фотографию">×</button><img alt=""><p></p></dialog>
-  <script src="./app.watercolor.js?v=watercolor-83"></script>
+  <script src="./admin/config.js?v=watercolor-87"></script>
+  <script src="./routes.api.js?v=watercolor-90"></script>
+  <script src="./map.yandex.js?v=watercolor-90"></script>
+  <script src="./app.watercolor.js?v=watercolor-89"></script>
 </body>
 </html>
