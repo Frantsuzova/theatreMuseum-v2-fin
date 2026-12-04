@@ -265,7 +265,7 @@
         const canFit = fitOnArrival && startView === viewChange;
         if (data.walkGeoJson == null) {
           if (canFit && pointBounds) fitRoute(pointBounds);
-          showFeedback(data.pathUnavailable ? 'Пешеходная линия недоступна.' : 'Пешеходная линия ещё не опубликована.', requestWalkingRoute);
+          showFeedback('Пешеходная линия ещё не опубликована.', requestWalkingRoute);
           return;
         }
 
