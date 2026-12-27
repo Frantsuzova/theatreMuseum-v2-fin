@@ -3,3 +3,61 @@
 .group-heading{margin-top:30px}.event-preview{display:grid;grid-template-columns:104px 1fr;gap:18px;border:1px solid #e6d7c8;border-radius:12px;padding:20px;max-width:670px;background:#fcf4e8}.event-date{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;color:#a04a45;border-right:1px solid #d8c4ac;padding-right:14px}.event-date strong{font:normal 38px Georgia,serif}.event-date span{font-size:13px}.event-preview h3{margin:8px 0}.event-preview p{line-height:1.55;white-space:pre-wrap}@media(max-width:480px){.event-preview{grid-template-columns:80px 1fr;padding:12px;gap:10px}.event-date strong{font-size:29px}}
 
 #logout-button[hidden]{display:none}.login-page{min-height:calc(100vh - 120px);display:flex;align-items:center;justify-content:center;padding:24px}.login-panel{width:100%;max-width:440px;padding:35px;background:#fff;border:1px solid #e4d9cd;border-radius:16px;box-shadow:0 12px 35px #493b2612}.login-overline{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#a1544d;margin-bottom:12px}.login-panel h2{font-size:27px;line-height:1.2}.login-submit{width:100%;margin-top:12px}.login-error{color:#a73530;line-height:1.45;font-size:13px}
+
+/* CMS v22 — маршрут и опорные точки */
+.footerbar{position:static;align-items:center;gap:12px;padding:12px 16px}
+.footerbar>.muted{flex:1;line-height:1.4;min-width:0}
+.footerbar>.actions{flex:0 0 auto;justify-content:flex-end}
+.walk-panel h3,.walk-upload h3{margin:0 0 14px}
+.walk-file-success,.walk-file-empty{border:1px solid #d5e4d8;background:#f3f8f3;padding:16px;border-radius:12px;display:flex;align-items:center;gap:14px}
+.walk-file-empty{display:block;background:#faf7f2;border:1px dashed #d5c8bc}
+.walk-file-icon{width:36px;height:36px;flex-shrink:0;display:grid;place-items:center;color:#fff;background:#287d62;border-radius:50%;font-weight:bold;font-size:20px}
+.walk-file-name{flex:1;min-width:0;display:grid;gap:5px;color:#245d47}
+.walk-file-name span{overflow-wrap:anywhere;color:#42362d}
+.walk-file-name small{color:#746c63}
+.walk-file-success label,.walk-file-empty label{display:inline-block;cursor:pointer;white-space:nowrap}
+.walk-file-input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.walk-file-input:focus-visible{outline:none}
+.walk-file-actions{margin-top:12px}
+.walk-progress{margin-top:15px;color:#746c63;font-size:13px}
+.walk-progress progress{width:100%;height:8px;display:block;margin-top:8px;accent-color:#287d62;border:0;border-radius:8px}
+.walk-map-host{width:100%;height:clamp(300px,50vh,490px);border:1px solid #dfd6cc;border-radius:12px;overflow:hidden}
+.walk-map-host[hidden],[data-walk-map-fallback][hidden]{display:none}
+.walk-map-heading,.walk-stops-heading{align-items:flex-start;flex-wrap:wrap}
+.walk-map-heading h3,.walk-stops-heading h3{margin:0}
+.walk-map-heading+.hint{font-size:13px;color:#746c63;margin:10px 0}
+.walk-legend{display:flex;flex-wrap:wrap;gap:16px;margin:12px 0;color:#746c63;font-size:13px}
+.walk-legend span{display:flex;gap:6px;align-items:center}
+.walk-legend i.walk-number{height:10px;width:10px}
+.walk-alert{padding:12px 14px;margin:12px 0;border-radius:9px;background:#fcf1dd;color:#79531e;font-size:14px}
+.walk-alert.success{background:#edf7ef;color:#226347}
+.walk-alert.error{background:#f9e9e7;color:#9e342e}
+.walk-alert ul{margin:8px 0 0;padding-left:22px}
+.walk-stops-heading{margin:22px 0 12px}
+.walk-stop{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:12px;align-items:center;border-top:1px solid #e8dfd5;padding:13px 0}
+.walk-stop:focus{outline:2px solid #b68b48;outline-offset:3px;border-radius:6px}
+.walk-stop-text{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere;font-size:13px;color:#746c63}
+.walk-stop-text strong{font-size:15px;color:#342e29}
+.walk-number{display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:#287d62;color:#fff;font-size:13px;font-weight:bold}
+.walk-number.pending{background:#c48735}
+.walk-number.problem{background:#ae3939}
+.walk-ok{color:#287d62}.walk-review{color:#94621b}
+.walk-technical{border-top:1px solid #e8dfd5;margin-top:16px;padding-top:12px;color:#746c63;font-size:13px}
+.walk-technical summary,.anchor-status summary{cursor:pointer;font-weight:600}
+.anchor-status{padding:14px 16px;margin:14px 0;border:1px solid #d7e4da;border-radius:10px;background:#f0f7f1;color:#245d47}
+.anchor-status.review{background:#fbf1df;color:#79531e;border-color:#e5cfa5}
+.anchor-status p{margin:8px 0}
+.anchor-distance{display:block;font-size:13px;margin-top:5px}
+.anchor-status details{margin-top:12px;border-top:1px solid #d9e3d8;padding-top:10px;font-size:13px}
+.anchor-status>.btn{margin-top:10px}
+.anchor-status select{width:100%;padding:10px;border:1px solid #cec2b5;border-radius:8px;background:#fff;color:#342e29}
+@media(max-width:720px){.footerbar{align-items:stretch}.footerbar>.actions{justify-content:flex-start}.walk-file-success{flex-wrap:wrap}.walk-file-name{min-width:180px}.walk-stop{grid-template-columns:27px minmax(0,1fr);gap:10px}.walk-stop>.btn{grid-column:2;justify-self:start}.walk-map-host{height:340px}}
+
+/* CMS v24: различаем остановки и фактические координаты на карте/схеме. */
+.walk-legend{align-items:center;gap:8px 16px}
+.walk-object-legend{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.walk-object-legend[hidden]{display:none}
+.walk-legend .walk-object-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#777}
+.walk-legend .walk-object-link{display:inline-block;width:22px;border-top:2px dashed #777}
+.walk-legend [data-walk-object-toggle]{margin-left:auto}
+@media(max-width:640px){.walk-legend [data-walk-object-toggle]{margin-left:0}}
