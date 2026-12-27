@@ -11767,3 +11767,66 @@ body.walk-wide #yandexScreen #pointSheet:not(.closed){max-height:calc(100% - var
 .map-retry{border:0;background:none;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:2px 5px;min-height:32px}
 .map-data-credit{grid-column:1/-1;justify-self:start;pointer-events:auto;color:inherit;font-size:11px}
 .map-data-credit[hidden]{display:none!important}
+
+/* Map polish: the established theatre-ink / warm paper palette, with a quiet
+   olive completion state distinct from merely reading or selecting a stop. */
+.route-pin-layout.passed:not(.active):not(.user-layout) .pin-badge{
+  background:#e4e9dc!important;border-color:#58705b!important;box-shadow:0 2px 5px #352c2926!important
+}
+.route-pin-layout.passed:not(.active):not(.user-layout) .num{color:#354e3b!important}
+.route-pin-layout .route-complete-check{
+  position:absolute;z-index:5;left:29px;top:7px;display:grid;place-items:center;
+  width:13px;height:13px;border-radius:50%;background:#526b55;
+  border:1.5px solid #fff8ed;color:#fff8ed;font:700 9px/1 Arial,sans-serif;
+  pointer-events:none;box-shadow:0 1px 3px #352c2933;
+}
+.route-pin-layout.active .route-complete-check{left:34px;top:0;width:16px;height:16px;font-size:11px}
+.map-stop-hover{
+  position:absolute;z-index:25;max-width:min(248px,calc(100% - 16px));width:max-content;
+  box-sizing:border-box;padding:10px 12px;border:1px solid #b89d7a;border-radius:12px;
+  background:#faf0df;color:#352c29;box-shadow:0 5px 16px #352c2924;
+  font:500 12px/1.35 var(--body-font),sans-serif;pointer-events:none;
+  white-space:normal;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:4px;
+}
+.map-stop-hover[hidden],.map-stop-hover small[hidden]{display:none!important}
+.map-stop-hover strong{font:700 13px/1.3 var(--body-font),sans-serif;color:#702d29}
+.map-stop-hover span{color:#6e5948}
+.map-stop-hover small{font-size:11px;color:#405b43;font-weight:700}
+.map-object-emblem{
+  position:absolute;left:0;top:0;transform:translate(-50%,-50%);box-sizing:border-box;
+  width:24px;height:24px;display:grid;place-items:center;border:1.5px solid #786b58;
+  border-radius:50%;background:#f8eddd;color:#645747;box-shadow:0 2px 5px #352c2926;
+}
+.map-object-emblem svg{width:16px;height:16px;display:block}
+#pointSheet #pilotObjectHint{font:500 12px/1.4 var(--body-font),sans-serif!important;color:#6b5948!important;margin:6px 0 0}
+#pointSheet #pilotObjectHint[hidden]{display:none!important}
+
+/* Map polish v3 — stronger type and wine-red outlines, quiet paper halo. */
+.route-pin-layout:not(.active):not(.user-layout) .pin-badge{
+  top:8px!important;width:28px!important;height:28px!important;
+  background:#fff0d9!important;border:2px solid #962e2a!important;
+  box-shadow:0 0 0 3px #962e2a11,0 3px 7px #352c2938!important;
+}
+.route-pin-layout:not(.active):not(.user-layout) .num{
+  font:700 11px/1 var(--body-font),sans-serif!important;color:#812523!important;
+}
+.route-pin-layout.passed:not(.active):not(.user-layout) .pin-badge{
+  background:#dce7d4!important;border-color:#516b55!important;
+  box-shadow:0 0 0 3px #526b5514,0 3px 7px #352c2932!important;
+}
+.route-pin-layout.passed:not(.active):not(.user-layout) .num{color:#344b38!important}
+.route-pin-layout:not(.active) .route-complete-check{top:3px;left:30px;width:15px;height:15px;font-size:10px}
+.map-object-emblem{
+  width:24px;height:24px;background:#fff0d9;border:1.75px solid #75644e;
+  color:#68523d;box-shadow:0 0 0 3px #fff8edbb,0 2px 6px #352c293f;
+}
+#mapContext .map-object-button{
+  align-self:flex-start;display:inline-flex;align-items:center;margin-top:3px;
+  padding:2px 4px 2px 0;border:0;background:transparent;color:#87322b;
+  font:700 11px/1.35 var(--body-font),sans-serif;cursor:pointer;text-align:left;
+  min-height:24px;text-decoration:underline;text-underline-offset:2px;
+}
+#mapContext .map-object-button[hidden]{display:none!important}
+#mapContext .map-object-button:disabled{opacity:.55;cursor:default}
+#mapContext .map-object-button:focus-visible{outline:2px solid #962e2a;outline-offset:2px;border-radius:4px}
+

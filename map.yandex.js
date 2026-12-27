@@ -1,7 +1,7 @@
 (() => {
   const TIMEOUT_MS = 12000;
   const DEFAULT_COLOR = '#962e2a';
-  const VIEW_STORAGE_KEY = 'gm_map_view_v1';
+  const VIEW_STORAGE_KEY = new URLSearchParams(location.search).get('mapPilot') === '1' ? 'gm_map_view_pilot_v1' : 'gm_map_view_v1';
   const PIN_SHAPE = { type: 'Rectangle', coordinates: [[-24, -58], [24, 0]] };
   const DOT_SHAPE = { type: 'Rectangle', coordinates: [[-22, -22], [22, 22]] };
 
@@ -76,6 +76,8 @@
       if (geometry?.type === 'MultiLineString' && Array.isArray(geometry.coordinates) && geometry.coordinates.length) {
         return geometry.coordinates;
       }
+      // Imported constructor markers are metadata, not walking geometry.
+      if (geometry?.type === 'Point' || geometry?.type === 'MultiPoint') return [];
       throw new Error('Invalid walking path geometry');
     }).map(line => {
       if (!Array.isArray(line) || line.length < 2) throw new Error('Invalid walking path line');
@@ -89,12 +91,13 @@
       });
     });
 
+    if (!paths.length) throw new Error('No walking path lines');
     const usesOpenStreetMap = [geoJson, ...features].some(feature =>
       typeof feature?.properties?.attribution === 'string' && /\bOpenStreetMap\b/i.test(feature.properties.attribution));
     return { paths, usesOpenStreetMap };
   }
 
-  function createYandexRouteMap({ container, context, sheet, feedback, dataCredit, onPointSelect, onRoutePoints, loadRouteData }) {
+  function createYandexRouteMap({ container, context, sheet, feedback, dataCredit, onPointSelect, onRoutePoints, loadRouteData, loadMapConfig, onObjectFocus }) {
     let api;
     let map;
     let userMark;
@@ -112,6 +115,112 @@
     let layoutFrame = null;
     let viewChange = 0;
     let saveViewTimer;
+    let objectMarker, objectLink, objectKey = '', focusObjectPending = false;
+    let pointerType = '';
+    const area = container.parentElement || container;
+    const hint = document.createElement('div');
+    hint.className = 'map-stop-hover';
+    hint.hidden = true;
+    hint.setAttribute('role','tooltip');
+    const hintTitle = document.createElement('strong');
+    const hintAddress = document.createElement('span');
+    const hintState = document.createElement('small');
+    hint.append(hintTitle, hintAddress, hintState);
+    area.append(hint);
+    const objectButton = document.createElement('button');
+    objectButton.type = 'button';
+    objectButton.className = 'map-object-button';
+    objectButton.hidden = true;
+    context.querySelector('#contextAddress')?.after(objectButton);
+    objectButton.addEventListener('click', focusObject);
+
+    function stopCoord(point) { return point.walkCoord || point.coord; }
+
+    function distance(a,b) {
+      const rad = n => n * Math.PI / 180;
+      const h = Math.sin(rad(b[0]-a[0])/2)**2 + Math.cos(rad(a[0]))*Math.cos(rad(b[0]))*Math.sin(rad(b[1]-a[1])/2)**2;
+      return 2*6371000*Math.asin(Math.sqrt(Math.min(1,h)));
+    }
+
+    function objectDistance(point) {
+      if (!point?.walkCoord || !point.coord) return null;
+      const meters = distance(point.walkCoord, point.coord);
+      return meters > 10 && meters < 500 ? Math.round(meters) : null;
+    }
+
+    function selectedPin() { return markers.find(item => item.point.id === activePointId); }
+    function hideHint() { hint.hidden = true; }
+    function showHint(pin,event) {
+      if (!visible || (pointerType && pointerType !== 'mouse') ||
+          (!pointerType && !window.matchMedia?.('(hover: hover) and (pointer: fine)').matches)) return;
+      const cp = event.get('clientPixels');
+      if (!Array.isArray(cp) || !cp.every(Number.isFinite)) return;
+      hintTitle.textContent = pin.point.name;
+      hintAddress.textContent = String(pin.point.address || '').replace(/,\s*Санкт-Петербург\s*$/i,'');
+      hintState.hidden = pointStatuses.get(pin.point.id) !== 'passed';
+      hintState.textContent = '✓ Пройдено';
+      hint.hidden = false;
+      const box = area.getBoundingClientRect(), w = hint.offsetWidth, h = hint.offsetHeight;
+      const px = cp[0]-box.left, py = cp[1]-box.top;
+      hint.style.left = Math.max(8,Math.min(px+14+w>box.width-10?px-w-14:px+14,box.width-w-8))+'px';
+      hint.style.top = Math.max(8,Math.min(py+18+h>box.height-10?py-h-14:py+18,box.height-h-8))+'px';
+    }
+
+    function clearObject() {
+      if (map && objectMarker) map.geoObjects.remove(objectMarker);
+      if (map && objectLink) map.geoObjects.remove(objectLink);
+      objectMarker = objectLink = null;
+      objectKey = '';
+      objectButton.hidden = true;
+    }
+
+    function updateObject() {
+      const p = selectedPin()?.point, meters = objectDistance(p);
+      if (!visible || !map || meters === null) { clearObject(); return; }
+      const key = JSON.stringify([p.id,p.walkCoord,p.coord]);
+      if (key === objectKey) return;
+      clearObject();
+      objectKey = key;
+      objectButton.textContent = 'Здание · '+meters+' м по прямой ↗';
+      objectButton.setAttribute('aria-label','Показать здание, '+meters+' метров от остановки по прямой');
+      objectButton.hidden = false;
+      objectLink = new api.Polyline([p.walkCoord,p.coord],{},{
+        strokeColor:'#75644e',strokeWidth:2,strokeOpacity:.92,strokeStyle:'solid',
+        zIndex:100,interactiveZIndex:false,openHintOnHover:false,openBalloonOnClick:false
+      });
+      map.geoObjects.add(objectLink);
+      objectMarker = new api.Placemark(p.coord,{},{
+        iconLayout:api.templateLayoutFactory.createClass('<span class="map-object-emblem" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9 12 4l9 5M5 10h14M6 11v7m4-7v7m4-7v7m4-7v7M4 19h16"/></svg></span>'),
+        iconShape:{type:'Circle',coordinates:[0,0],radius:12},zIndex:145,interactiveZIndex:false,openHintOnHover:false,openBalloonOnClick:false
+      });
+      objectMarker.events.add('click',focusObject);
+      map.geoObjects.add(objectMarker);
+    }
+
+    function focusObject() {
+      if (!visible || !map || objectDistance(selectedPin()?.point) === null) return;
+      hideHint();
+      onObjectFocus?.();
+      viewChange += 1;
+      focusPending = false;
+      focusObjectPending = true;
+      scheduleLayout();
+    }
+
+    async function readMapKey() {
+      const fallback = document.querySelector('meta[name="yandex-maps-api-key"]')?.content?.trim()
+        || String(window.YANDEX_MAPS_API_KEY || '').trim();
+      if (!loadMapConfig) return fallback || null;
+      const controller = new AbortController();
+      const timeout = setTimeout(()=>controller.abort(), TIMEOUT_MS);
+      try {
+        return await loadMapConfig(controller.signal);
+      } catch {
+        // Old Pages deployment key remains a compatibility fallback on transport failure.
+        if (fallback) return fallback;
+        throw new Error('Cloud map configuration unavailable');
+      } finally { clearTimeout(timeout); }
+    }
 
     function showFeedback(message, onRetry) {
       feedback.textContent = message;
@@ -171,17 +280,18 @@
         showFeedback('Откройте приложение через локальный сервер, чтобы увидеть карту.');
         return;
       }
-      const key = document.querySelector('meta[name="yandex-maps-api-key"]')?.content?.trim()
-        || String(window.YANDEX_MAPS_API_KEY || '').trim();
-      if (!api && !key) {
-        mapFailed = true;
-        showFeedback('Ключ Яндекс Карт не настроен. Адреса есть в списке точек.', retryMap);
-        return;
-      }
       mapLoading = true;
       showFeedback('Загрузка карты…');
       try {
-        api ||= await loadSdk(key);
+        if (!api) {
+          const key = await readMapKey();
+          if (!key) {
+            mapFailed = true;
+            showFeedback('Карта не подключена. Адреса есть в списке точек.',retryMap);
+            return;
+          }
+          api = await loadSdk(key);
+        }
         if (!visible || container.clientWidth < 20 || container.clientHeight < 20) return;
         const saved = readMapView();
         map = new api.Map(container, {
@@ -217,12 +327,13 @@
         pin.status = status;
         const number = String(pin.index + 1).padStart(2, '0');
         const layout = api.templateLayoutFactory.createClass(
-          `<div class="route-pin-layout ${renderedRoute.colorClass} ${status} ${active ? 'active' : ''}" style="--route-color:${renderedRoute.color};opacity:1;filter:none"><span class="pulse-ring ring-a"></span><span class="pulse-ring ring-b"></span><div class="pin-badge" style="background:${renderedRoute.color};color:${renderedRoute.color};opacity:1;filter:none"><span class="num">${number}</span></div></div>`,
+          `<div class="route-pin-layout ${renderedRoute.colorClass} ${status} ${active ? 'active' : ''}" style="--route-color:${renderedRoute.color};opacity:1;filter:none"><span class="pulse-ring ring-a"></span><span class="pulse-ring ring-b"></span><div class="pin-badge" style="background:${renderedRoute.color};color:${renderedRoute.color};opacity:1;filter:none"><span class="num">${number}</span></div>${status === 'passed' ? '<span class="route-complete-check" aria-hidden="true">✓</span>' : ''}</div>`,
         );
         pin.marker.options.set('iconLayout', layout);
         pin.marker.options.set('iconShape', active ? PIN_SHAPE : DOT_SHAPE);
         pin.marker.options.set('zIndex', active ? 140 : 110);
       }
+      updateObject();
     }
 
     function removeRouteLayer() {
@@ -271,19 +382,17 @@
 
         const { paths, usesOpenStreetMap } = readWalkGeoJson(data.walkGeoJson);
         const layer = new api.GeoObjectCollection();
-        for (const path of paths) {
-          layer.add(new api.Polyline(path, {}, {
-            strokeColor: route.color,
-            strokeWidth: 3,
-            strokeStyle: 'shortdash',
-            openBalloonOnClick: false,
-          }));
-        }
+        for (const path of paths) layer.add(new api.Polyline(path, {}, {
+          strokeColor:'#f8eddd',strokeWidth:8,strokeOpacity:.80,openHintOnHover:false,openBalloonOnClick:false
+        }));
+        for (const path of paths) layer.add(new api.Polyline(path, {}, {
+          strokeColor:route.color,strokeWidth:4,strokeOpacity:.88,strokeStyle:'shortdash',openHintOnHover:false,openBalloonOnClick:false
+        }));
         routeLayer = layer;
         map.geoObjects.add(layer);
         if (dataCredit) dataCredit.hidden = !usesOpenStreetMap;
         const pointMessage = data.pointsUnavailable ? 'Точки из API недоступны.' : 'Точки ещё не опубликованы.';
-        showFeedback(data.points ? '' : pointMessage, data.points ? undefined : requestWalkingRoute);
+        showFeedback(data.pilot ? 'Тестовый маршрут' : data.points ? '' : pointMessage, data.points ? undefined : requestWalkingRoute);
         if (canFit) fitRoute(layer.getBounds());
       } catch {
         if (routeRequest !== request) return;
@@ -296,22 +405,26 @@
     }
 
     function renderMarkers() {
+      clearObject();
+      hideHint();
       for (const pin of markers) map.geoObjects.remove(pin.marker);
       markers.length = 0;
       renderedRoute = route;
       const bounds = [[Infinity, Infinity], [-Infinity, -Infinity]];
       for (const [index, point] of route.points.entries()) {
         if (!point.coord) continue;
-        const label = document.createElement('span');
-        label.textContent = [point.name, point.address].filter(Boolean).join(' — ');
-        const marker = new api.Placemark(point.coord, { hintContent: label.innerHTML });
-        marker.events.add('click', () => onPointSelect(point.id));
-        markers.push({ marker, point, index });
+        const coord = stopCoord(point);
+        const marker = new api.Placemark(coord, {}, {openHintOnHover:false,openBalloonOnClick:false});
+        const pin = { marker, point, index };
+        marker.events.add('click', () => { hideHint(); onPointSelect(point.id); });
+        marker.events.add('mouseenter', event => showHint(pin,event));
+        marker.events.add('mouseleave', hideHint);
+        markers.push(pin);
         map.geoObjects.add(marker);
-        bounds[0][0] = Math.min(bounds[0][0], point.coord[0]);
-        bounds[0][1] = Math.min(bounds[0][1], point.coord[1]);
-        bounds[1][0] = Math.max(bounds[1][0], point.coord[0]);
-        bounds[1][1] = Math.max(bounds[1][1], point.coord[1]);
+        bounds[0][0] = Math.min(bounds[0][0], coord[0]);
+        bounds[0][1] = Math.min(bounds[0][1], coord[1]);
+        bounds[1][0] = Math.max(bounds[1][0], coord[0]);
+        bounds[1][1] = Math.max(bounds[1][1], coord[1]);
       }
       updateMarkers();
       return markers.length ? bounds : null;
@@ -334,10 +447,19 @@
         }
         updateViewport();
         if (route !== renderedRoute) renderRoute();
+        if (focusObjectPending) {
+          focusObjectPending = false;
+          const point = selectedPin()?.point;
+          if (objectDistance(point) !== null) {
+            const a = point.walkCoord, b = point.coord;
+            fitRoute([[Math.min(a[0],b[0]),Math.min(a[1],b[1])],[Math.max(a[0],b[0]),Math.max(a[1],b[1])]]);
+          }
+          return;
+        }
         if (!focusPending) return;
         focusPending = false;
-        const pin = markers.find(item => item.point.id === activePointId);
-        if (pin) map.setCenter(pin.point.coord, undefined, { useMapMargin: true, duration: 180 });
+        const pin = selectedPin();
+        if (pin) map.setCenter(stopCoord(pin.point), undefined, { useMapMargin: true, duration: 180 });
       });
     }
 
@@ -345,6 +467,7 @@
       const points = nextRoute.points.map(point => ({
         id: point.id,
         coord: isCoordinate(point.coord) ? [...point.coord] : null,
+        walkCoord: isCoordinate(point.walkCoord) ? [...point.walkCoord] : null,
         name: point.name,
         address: point.address,
       }));
@@ -359,6 +482,9 @@
       const next = mapRoute(nextRoute);
       if (next.key === route?.key) return;
       route = next;
+      focusObjectPending = false;
+      clearObject();
+      hideHint();
       removeRouteLayer();
       scheduleLayout();
     }
@@ -368,13 +494,16 @@
       visible = true;
       mapFailed = false;
       setRoute(nextRoute);
-      if (reopening && map && route === renderedRoute) void requestWalkingRoute();
+      if (reopening && map && route === renderedRoute) { updateObject(); void requestWalkingRoute(); }
       scheduleLayout();
     }
 
     function hide() {
       visible = false;
       focusPending = false;
+      focusObjectPending = false;
+      hideHint();
+      clearObject();
       if (routeRequest) {
         removeRouteLayer();
         renderedRoute = null;
@@ -382,6 +511,7 @@
     }
 
     function setSelection(id, statuses) {
+      if (activePointId !== id) { hideHint(); focusObjectPending = false; }
       activePointId = id;
       pointStatuses = statuses;
       updateMarkers();
@@ -390,6 +520,7 @@
     function focusSelectedPoint() {
       if (!visible) return;
       viewChange += 1;
+      focusObjectPending = false;
       focusPending = true;
       scheduleLayout();
     }
@@ -406,6 +537,7 @@
       if (!visible) return;
       viewChange += 1;
       focusPending = false;
+      focusObjectPending = false;
       updateViewport();
       map.setCenter(coord, 15, { useMapMargin: true, duration: 300 });
     }
@@ -415,7 +547,15 @@
     sheet.addEventListener('transitionend', (event) => {
       if (event.target === sheet && event.propertyName === 'transform') scheduleLayout();
     });
-    const onUserMove = () => { viewChange += 1; };
+    const notePointer = event => {
+      pointerType = event.pointerType || '';
+      if (pointerType && pointerType !== 'mouse') hideHint();
+    };
+    container.addEventListener('pointermove',notePointer,{passive:true,capture:true});
+    container.addEventListener('pointerdown',notePointer,{passive:true,capture:true});
+    container.addEventListener('pointerleave',hideHint);
+    container.addEventListener('pointercancel',hideHint);
+    const onUserMove = () => { viewChange += 1; hideHint(); };
     container.addEventListener('pointerdown', onUserMove, { passive: true });
     container.addEventListener('wheel', onUserMove, { passive: true });
     window.addEventListener('pagehide', saveMapView);

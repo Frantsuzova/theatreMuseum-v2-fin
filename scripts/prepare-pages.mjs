@@ -45,9 +45,7 @@ function preparePages() {
   }
 
   const apiKey = process.env.YANDEX_MAPS_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error('Set YANDEX_MAPS_API_KEY in the environment before preparing the site.');
-  }
+  // Cloud /v1/config is primary. A legacy Pages secret is optional.
 
   const sourceDir = realpathSync.native(fileURLToPath(new URL('../', import.meta.url)));
   const outputDir = resolveOutputPath(resolve(outputPath));
@@ -65,7 +63,7 @@ function preparePages() {
   if ([...index.matchAll(keyTag)].length !== 1) {
     throw new Error('index.html must contain one empty yandex-maps-api-key meta tag.');
   }
-  const escapedKey = apiKey.replace(/[&<>"']/g, (character) => htmlEntities[character]);
+  const escapedKey = (apiKey || '').replace(/[&<>"']/g, (character) => htmlEntities[character]);
   const preparedIndex = index.replace(keyTag, (_tag, before, after) => `${before}${escapedKey}${after}`);
 
   mkdirSync(dirname(outputDir), { recursive: true });

@@ -1,5 +1,5 @@
 'use strict';
-// CMS v19: проверка согласованности точек и GeoJSON; YDB, фотографии по маршрутам/точкам, миниатюры, прогресс и безопасное удаление.
+// CMS v24: облачная конфигурация карты после авторизации; независимые опорные точки, импорт GeoJSON из Конструктора Яндекса (линии + маркеры), проверка согласованности; YDB, фотографии по маршрутам/точкам, миниатюры, прогресс и безопасное удаление.
 // Для аудио и изображений персонажей пока сохраняются только имена файлов.
 const KEY='museum-cms-prototype-v1';
 const EVENTS_KEY='museum-cms-events-v1';
@@ -8,7 +8,7 @@ const uid=()=>globalThis.crypto?.randomUUID?.()||('draft-'+Date.now()+'-'+Math.r
 const escapeHTML=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const routeTemplate=()=>({id:uid(),name:'',shortDescription:'',intro:'',context:'',walkGeoJson:null,walkGeoJsonName:'',audioTitle:'',audioFileName:'',cast:[],points:[],published:false,createdAt:new Date().toISOString()});
 const eventTemplate=()=>({id:uid(),title:'',date:'',time:'',venue:'',description:'',url:'',createdAt:new Date().toISOString()});
-const pointTemplate=()=>({id:uid(),name:'',modernName:'',address:'',latitude:'',longitude:'',summary:'',audioTitle:'',audioFileName:'',lead:'',history:'',accent:'',quote:'',fact:'',photos:[]});
+const pointTemplate=()=>({id:uid(),name:'',modernName:'',address:'',latitude:'',longitude:'',walkAnchor:null,summary:'',audioTitle:'',audioFileName:'',lead:'',history:'',accent:'',quote:'',fact:'',photos:[]});
 // Старые локальные черновики не удаляем: только резервный экспорт.
 let legacyRoutes=[];
 try {const saved=JSON.parse(localStorage.getItem(KEY)||'[]');if(Array.isArray(saved))legacyRoutes=saved;}
@@ -26,6 +26,8 @@ let authState='checking';
 let authError='';
 const SESSION_KEY='museum-cms-session';
 let sessionToken=sessionStorage.getItem(SESSION_KEY)||'';
+// Удаляем только устаревший локальный ключ v22; черновики и сессия не затрагиваются.
+try{localStorage.removeItem('museum-cms-yandex-map-key');}catch{}
 const API_BASE=(window.MUSEUM_CMS_CONFIG?.apiBaseUrl||'').replace(/\/$/,'');
 // В полях photos[].key храним ключ Object Storage, а не временный URL загрузки.
 const pendingPhotoUploads = new Set();
@@ -610,12 +612,13 @@ async function openCloudDraft(routeId) {
   const copy=JSON.parse(JSON.stringify(doc));
   if(localIndex===-1)routes.push(copy);else routes[localIndex]=copy;
   savedSnapshots.set(routeId,JSON.stringify(copy));
+  const migrated=seedWalkAnchors(copy,true);
   currentRoute = routeId;
   currentPoint = null;
   tab = 'main';
   screen = 'route';
   render();
-  notice('Маршрут загружен из YDB.');
+  notice(migrated?'Маршрут загружен. Созданы опорные точки; проверьте и сохраните черновик.':'Маршрут загружен из YDB.');
 }
 
 async function authRequest(path,options={}){
@@ -626,7 +629,7 @@ async function authRequest(path,options={}){
 }
 function loginView(){return `<div class="login-page"><div class="login-panel"><div class="login-overline">Город музыки и театров</div><h2>Вход в админ-панель приложения</h2><form id="login-form" autocomplete="on"><div class="field"><label for="cms-login">Логин</label><input id="cms-login" name="username" autocomplete="username" required autofocus></div><div class="field"><label for="cms-password">Пароль</label><input id="cms-password" name="password" type="password" autocomplete="current-password" required></div>${authError?`<p class="login-error" role="alert">${escapeHTML(authError)}</p>`:''}<button type="submit" class="btn primary login-submit">Войти</button></form></div></div>`;}
 async function checkSession(){
-  authState='checking';render();
+  resetEditorMapConfig();authState='checking';render();
   if(!sessionToken){authState='unauthenticated';render();return;}
   try{const response=await authRequest('/v1/admin/session');authState=response.authenticated===true?'authenticated':'unauthenticated';}
   catch{authState='unauthenticated';sessionToken='';sessionStorage.removeItem(SESSION_KEY);}
@@ -634,7 +637,7 @@ async function checkSession(){
 }
 async function logout(){
   try{await authRequest('/v1/admin/logout',{method:'POST'});}catch(e){console.warn('Сервер не подтвердил выход',e);}
-  sessionToken='';sessionStorage.removeItem(SESSION_KEY);
+  sessionToken='';sessionStorage.removeItem(SESSION_KEY);resetEditorMapConfig();
   authState='unauthenticated';authError='';screen='home';cloudRoutes={drafts:[],publications:[]};cloudRoutesState='idle';render();
 }
 
@@ -668,21 +671,22 @@ function eventSummary(e){return [e.date?e.date.split('-').reverse().join('.'):nu
 function eventField(label,key,value,type='text',hint='',required=false){return `<div class="field"><label>${escapeHTML(label)}${required?' *':''}</label><input type="${type}" data-event-field="${escapeHTML(key)}" value="${escapeHTML(value||'')}" ${required?'required':''}>${hint?`<span class="hint">${escapeHTML(hint)}</span>`:''}</div>`}
 function eventEditor(e){return `<div class="shell"><div class="crumb"><button data-action="home">Главная</button> / <button data-action="events">Афиша</button> / Событие</div><div class="toolbar"><div><h2>${escapeHTML(e.title||'Новое событие')}</h2><p class="sub">Карточка мероприятия в афише</p></div>${button('← К афише','events')}</div><div class="panel"><h3>Сведения о событии</h3>${eventField('Название события','title',e.title,'text','',true)}<div class="two">${eventField('Дата проведения','date',e.date,'date','',true)}${eventField('Время начала','time',e.time,'time','',true)}</div>${eventField('Музей / площадка','venue',e.venue,'text','Например: Театральный музей. Указывайте название так, как оно должно отображаться в афише.',true)}${input('Краткое описание','event-description',e.description,'Отображается в карточке афиши; без полного текста анонса.',{large:true,rows:4,required:true})}${eventField('Ссылка на страницу события или билеты','url',e.url,'url','Необязательно. Укажите полный адрес, начинающийся с https://')}</div><div class="panel"><h3>Предпросмотр карточки</h3><div class="event-preview"><div class="event-date"><strong>${escapeHTML(e.date?e.date.slice(8,10):'—')}</strong><span>${escapeHTML(e.date?new Intl.DateTimeFormat('ru-RU',{month:'long'}).format(new Date(e.date+'T12:00:00')):'месяц')}</span><span>${escapeHTML(e.time||'—:—')}</span></div><div><div class="muted">${escapeHTML(e.venue||'Музей / площадка')}</div><h3>${escapeHTML(e.title||'Название мероприятия')}</h3><p>${escapeHTML(e.description||'Краткое описание мероприятия')}</p>${e.url?'<span class="muted">Есть внешняя ссылка</span>':''}</div></div></div><div class="footerbar"><span class="muted">Изменения автоматически сохраняются в этом браузере.</span><div class="actions">${button('← К афише','events')}${button('Сохранить','save-event','primary')}</div></div></div>`}
 function eventsList(){const sorted=[...events].sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999')||(a.time||'').localeCompare(b.time||''));const future=sorted.filter(v=>!isPast(v)),past=sorted.filter(isPast);const cards=arr=>arr.map(e=>`<div class="card"><div><h3>${escapeHTML(e.title||'Без названия')} <span class="pill">${eventStatus(e)}</span></h3><div class="muted">${escapeHTML(eventSummary(e))}</div><p class="sub">${escapeHTML(e.description||'Описание не заполнено')}</p></div><div class="actions">${button('Редактировать','edit-event:'+e.id)}${button('Удалить','delete-event:'+e.id,'danger')}</div></div>`).join('');return `<div class="shell"><div class="crumb"><button data-action="home">Главная</button> / Афиша</div><div class="toolbar"><div><h2>Афиша</h2><p class="sub">Создавайте мероприятия и редактируйте карточки событий.</p></div>${button('＋ Новое событие','new-event','primary')}</div>${events.length?`<h3>Предстоящие события</h3><div class="cards">${future.length?cards(future):'<div class="empty">Предстоящих событий нет.</div>'}</div><h3 class="group-heading">Прошедшие события</h3><p class="sub">Прошедшие мероприятия остаются в редакторе, пока вы их не удалите.</p><div class="cards">${past.length?cards(past):'<div class="muted">Пока нет.</div>'}</div>`:'<div class="empty">Событий пока нет. Создайте первое мероприятие.</div>'}<div class="footerbar"><span class="muted">Данные сохраняются только в этом браузере.</span>${button('Экспорт данных (JSON)','export')}</div></div>`}
-function render(){const app=$('#app');
+function render(){destroyEditorWalkMap();const app=$('#app');
   const logoutButton=document.querySelector('#logout-button');
   if(logoutButton)logoutButton.hidden=authState!=='authenticated';
   if(authState==='checking'){app.innerHTML='<div class="login-page"><p class="muted">Проверка сессии…</p></div>';return;}
   if(authState!=='authenticated'){app.innerHTML=loginView();return;}
 if(screen==='events'){app.innerHTML=eventsList();return}if(screen==='event'){const e=event();if(!e){screen='events';render();return}app.innerHTML=eventEditor(e);return} if(screen==='home'){app.innerHTML=`<div class="shell"><h2>Редактор материалов</h2><p class="sub">Выберите раздел для редактирования.</p><div class="two"><div class="panel"><h3>Маршруты</h3><p class="sub">Точки, истории, фотографии и аудиоспектакли.</p>${button('Открыть маршруты','routes','primary')}</div><div class="panel"><h3>Афиша</h3><p class="sub">Мероприятия, даты, площадки и ссылки.</p>${button('Открыть афишу','events','primary')}</div></div></div>`;return}
 if(screen==='routes'){
- app.innerHTML=`<div class="shell"><div class="crumb"><button data-action="home">Главная</button> / Маршруты</div><div class="toolbar"><div><h2>Маршруты</h2><p class="sub">CMS v17 · материалы сохраняются в YDB</p></div>${button('＋ Новый маршрут','new-route','primary')}</div>${cloudRoutesPanel()}<div class="footerbar"><span class="muted">Старые локальные черновики скрыты и не используются. Резервный архив не удалён.</span><div class="actions">${legacyRoutes.length?button('Экспорт старого архива (JSON)','export-legacy'):''}</div></div></div>`;
+ app.innerHTML=`<div class="shell"><div class="crumb"><button data-action="home">Главная</button> / Маршруты</div><div class="toolbar"><div><h2>Маршруты</h2><p class="sub">CMS v24 · материалы сохраняются в YDB</p></div>${button('＋ Новый маршрут','new-route','primary')}</div>${cloudRoutesPanel()}<div class="footerbar"><span class="muted">Старые локальные черновики скрыты и не используются. Резервный архив не удалён.</span><div class="actions">${legacyRoutes.length?button('Экспорт старого архива (JSON)','export-legacy'):''}</div></div></div>`;
  return;
 }
 const r=route();if(!r){screen='routes';render();return}
 if(screen==='preview'){app.innerHTML=routePreview(r);void hydratePhotoPreviews();void hydrateAudioPlayers();return;}
-if(screen==='point'){const p=point();if(!p){screen='route';render();return}app.innerHTML=`<div class="shell"><div class="crumb"><button data-action="routes">Маршруты</button> / <button data-action="back-route">${escapeHTML(r.name||'Без названия')}</button> / Точка</div><div class="toolbar"><div><h2>${escapeHTML(p.name||'Новая точка')}</h2><p class="sub">Редактор точки маршрута</p></div>${button('← К маршруту','back-route')}</div><div class="panel"><h3>Карточка на карте</h3><div class="two">${input('Историческое название','name',p.name,'Название должно быть уникальным внутри этого маршрута.', {required:true})}${input('Современное название','modernName',p.modernName)}</div><div class="two">${input('Адрес (при необходимости укажите, где вход)','address',p.address,'Например: ул. Зодчего Росси, д. 2, литера А (вход со стороны пл. Островского)',{required:true})}</div>${coordinatesControl(p)}${input('Краткое описание','summary',p.summary,'Текст до «Читать далее»',{large:true,required:true})}<hr class="separator"><h3>Аудиофрагмент точки</h3>${input('Название акта','audioTitle',p.audioTitle)}${audioControl('point')}</div><div class="panel"><h3>Подробная информация (i)</h3>${input('Вступительный абзац истории места','lead',p.lead,'В приложении отображается полужирным',{large:true,required:true})}${input('Основной текст истории','history',p.history,'Разделяйте абзацы пустой строкой',{large:true,rows:6,required:true})}${input('Завершающий акцент истории места','accent',p.accent,'Необязательный финал; отображается курсивом',{large:true})}${input('Цитата','quote',p.quote,'Необязательно',{large:true})}${input('Интересный факт','fact',p.fact,'Необязательно',{large:true})}</div><div class="panel"><div class="space"><h3>Фотогалерея</h3>${button('＋ Добавить фотографию','add-photo')}</div><p class="sub">Файлы хранятся по маршрутам и точкам. После загрузки нажмите «Сохранить черновик», чтобы привязать фотографию в YDB.</p>${p.photos.length?p.photos.map((f,i)=>`<div class="item" data-photo-card="${i}"><div style="flex:1;min-width:0"><strong>Фотография ${i+1}</strong>${photoMediaControl(f,i)}${input('Подпись','photo:'+i+':caption',f.caption)}${input('Атрибуция / источник','photo:'+i+':credit',f.credit)}</div><div class="actions">${button('↑','photo-up:'+i,'small')}${button('↓','photo-down:'+i,'small')}${button('Удалить','photo-delete:'+i,'small danger')}</div></div>`).join(''):'<p class="muted">Фотографий пока нет. В PWA пустая галерея не показывается.</p>'}</div><div class="footerbar"><span class="muted">Сохраните изменения в YDB. Только после публикации их увидят посетители (после подключения PWA).</span><div class="actions">${button('Предпросмотр','preview')}${button('Сохранить черновик','save','primary')}</div></div></div>`;void hydratePhotoPreviews();void hydrateAudioPlayers();return}
-app.innerHTML=`<div class="shell"><div class="crumb"><button data-action="routes">Маршруты</button> / ${escapeHTML(r.name||'Новый маршрут')}</div><div class="toolbar"><div><h2>${escapeHTML(r.name||'Новый маршрут')}</h2><p class="sub">${pendingRouteIds.has(r.id)?'Новый, ещё не сохранён в YDB':'Черновик'} · ${r.points.length} точек</p></div>${button('← К списку','routes')}</div><div class="tabs">${[['main','Кратко о маршруте'],['about','Контекст маршрута'],['walk','Пешеходный путь'],['points','Точки']].map(([v,t])=>`<button class="tab ${tab===v?'active':''}" data-action="tab:${v}">${t}</button>`).join('')}</div>${tab==='main'?`<div class="panel"><h3>Кратко о маршруте</h3>${input('Название маршрута','name',r.name,'Название должно быть уникальным среди всех маршрутов.',{required:true})}${input('Кратко о маршруте','shortDescription',r.shortDescription,'Описание в общем списке маршрутов',{large:true,rows:5})}</div>`:tab==='about'?`<div class="panel"><h3>Контекст маршрута</h3>${input('Вступительный текст','intro',r.intro,'Вступление в «Узнать больше»',{large:true,rows:4})}${input('Контекст маршрута','context',r.context,'Историко-культурный рассказ',{large:true,rows:6})}<div class="notes">Начало: <strong>${escapeHTML(r.points[0]?.name||'Пока не задано')}</strong><br>Завершение: <strong>${escapeHTML(r.points.at(-1)?.name||'Пока не задано')}</strong><br>Вычисляются по порядку точек.</div><hr class="separator"><h3>Общий аудиоспектакль</h3>${input('Название аудиоспектакля','audioTitle',r.audioTitle)}${audioControl('route')}</div><div class="panel"><div class="space"><h3>Действующие лица</h3>${button('＋ Добавить','add-cast')}</div>${r.cast.length?r.cast.map((c,i)=>`<div class="item"><div style="flex:1"><strong>Персонаж ${i+1}</strong>${input('Имя','cast:'+i+':name',c.name)}${input('Текст о персонаже','cast:'+i+':text',c.text,'',{large:true})}${input('Актёр озвучивания (необязательно)','cast:'+i+':voiceActor',c.voiceActor||'')}<div class="two">${mediaControl('Аватар персонажа','cast:'+i+':avatar',c.avatar,'image/*')}${mediaControl('Архивная фотография','cast:'+i+':photo',c.photo,'image/*')}</div>${input('Подпись к архивной фотографии','cast:'+i+':caption',c.caption)}</div><div class="actions">${button('↑','cast-up:'+i,'small')}${button('↓','cast-down:'+i,'small')}${button('Удалить','cast-delete:'+i,'small danger')}</div></div>`).join(''):'<p class="muted">Персонажей пока нет.</p>'}</div>`:tab==='walk'?walkGeoJsonPanel(r):`<div class="panel"><div class="space"><h3>Точки маршрута</h3>${button('＋ Добавить точку','add-point','primary')}</div><p class="sub">Порядок определяет начало, конец и последовательность прохождения маршрута.</p>${r.points.length?r.points.map((p,i)=>`<div class="item"><div><span class="number">ТОЧКА ${String(i+1).padStart(2,'0')}</span><br><strong>${escapeHTML(p.name||'Без названия')}</strong><div class="muted">${escapeHTML(p.address||'Адрес не указан')}</div></div><div class="actions">${button('↑','point-up:'+p.id,'small')}${button('↓','point-down:'+p.id,'small')}${button('Открыть','edit-point:'+p.id,'small')}${button('Удалить','delete-point:'+p.id,'small danger')}</div></div>`).join(''):'<p class="muted">В маршруте пока нет точек.</p>'}</div>`}<div class="footerbar"><span class="muted">«Сохранить черновик» — не видно посетителям. «Опубликовать» — закрепить сохранённую версию; при несохранённых правках предложим сохранить и опубликовать. Публичное PWA пока не подключено.</span><div class="actions">${button('Предпросмотр','preview')}${button('Сохранить черновик','save')}${button('Опубликовать','publish','primary')}</div></div></div>`;
+if(screen==='point'){const p=point();if(!p){screen='route';render();return}app.innerHTML=`<div class="shell"><div class="crumb"><button data-action="routes">Маршруты</button> / <button data-action="back-route">${escapeHTML(r.name||'Без названия')}</button> / Точка</div><div class="toolbar"><div><h2>${escapeHTML(p.name||'Новая точка')}</h2><p class="sub">Редактор точки маршрута</p></div>${button('← К маршруту','back-route')}</div><div class="panel"><h3>Карточка на карте</h3><div class="two">${input('Историческое название','name',p.name,'Название должно быть уникальным внутри этого маршрута.', {required:true})}${input('Современное название','modernName',p.modernName)}</div><div class="two">${input('Адрес (при необходимости укажите, где вход)','address',p.address,'Например: ул. Зодчего Росси, д. 2, литера А (вход со стороны пл. Островского)',{required:true})}</div>${coordinatesControl(p)}<div data-anchor-details>${anchorEditor(r,p)}</div>${input('Краткое описание','summary',p.summary,'Текст до «Читать далее»',{large:true,required:true})}<hr class="separator"><h3>Аудиофрагмент точки</h3>${input('Название акта','audioTitle',p.audioTitle)}${audioControl('point')}</div><div class="panel"><h3>Подробная информация (i)</h3>${input('Вступительный абзац истории места','lead',p.lead,'В приложении отображается полужирным',{large:true,required:true})}${input('Основной текст истории','history',p.history,'Разделяйте абзацы пустой строкой',{large:true,rows:6,required:true})}${input('Завершающий акцент истории места','accent',p.accent,'Необязательный финал; отображается курсивом',{large:true})}${input('Цитата','quote',p.quote,'Необязательно',{large:true})}${input('Интересный факт','fact',p.fact,'Необязательно',{large:true})}</div><div class="panel"><div class="space"><h3>Фотогалерея</h3>${button('＋ Добавить фотографию','add-photo')}</div><p class="sub">Файлы хранятся по маршрутам и точкам. После загрузки нажмите «Сохранить черновик», чтобы привязать фотографию в YDB.</p>${p.photos.length?p.photos.map((f,i)=>`<div class="item" data-photo-card="${i}"><div style="flex:1;min-width:0"><strong>Фотография ${i+1}</strong>${photoMediaControl(f,i)}${input('Подпись','photo:'+i+':caption',f.caption)}${input('Атрибуция / источник','photo:'+i+':credit',f.credit)}</div><div class="actions">${button('↑','photo-up:'+i,'small')}${button('↓','photo-down:'+i,'small')}${button('Удалить','photo-delete:'+i,'small danger')}</div></div>`).join(''):'<p class="muted">Фотографий пока нет. В PWA пустая галерея не показывается.</p>'}</div><div class="footerbar"><span class="muted">Сохраните изменения в черновике.</span><div class="actions">${button('Предпросмотр','preview')}${button('Сохранить черновик','save','primary')}</div></div></div>`;void hydratePhotoPreviews();void hydrateAudioPlayers();return}
+app.innerHTML=`<div class="shell"><div class="crumb"><button data-action="routes">Маршруты</button> / ${escapeHTML(r.name||'Новый маршрут')}</div><div class="toolbar"><div><h2>${escapeHTML(r.name||'Новый маршрут')}</h2><p class="sub">${pendingRouteIds.has(r.id)?'Новый, ещё не сохранён в YDB':'Черновик'} · ${r.points.length} точек</p></div>${button('← К списку','routes')}</div><div class="tabs">${[['main','Кратко о маршруте'],['about','Контекст маршрута'],['walk','Пешеходный путь'],['points','Точки']].map(([v,t])=>`<button class="tab ${tab===v?'active':''}" data-action="tab:${v}">${t}</button>`).join('')}</div>${tab==='main'?`<div class="panel"><h3>Кратко о маршруте</h3>${input('Название маршрута','name',r.name,'Название должно быть уникальным среди всех маршрутов.',{required:true})}${input('Кратко о маршруте','shortDescription',r.shortDescription,'Описание в общем списке маршрутов',{large:true,rows:5})}</div>`:tab==='about'?`<div class="panel"><h3>Контекст маршрута</h3>${input('Вступительный текст','intro',r.intro,'Вступление в «Узнать больше»',{large:true,rows:4})}${input('Контекст маршрута','context',r.context,'Историко-культурный рассказ',{large:true,rows:6})}<div class="notes">Начало: <strong>${escapeHTML(r.points[0]?.name||'Пока не задано')}</strong><br>Завершение: <strong>${escapeHTML(r.points.at(-1)?.name||'Пока не задано')}</strong><br>Вычисляются по порядку точек.</div><hr class="separator"><h3>Общий аудиоспектакль</h3>${input('Название аудиоспектакля','audioTitle',r.audioTitle)}${audioControl('route')}</div><div class="panel"><div class="space"><h3>Действующие лица</h3>${button('＋ Добавить','add-cast')}</div>${r.cast.length?r.cast.map((c,i)=>`<div class="item"><div style="flex:1"><strong>Персонаж ${i+1}</strong>${input('Имя','cast:'+i+':name',c.name)}${input('Текст о персонаже','cast:'+i+':text',c.text,'',{large:true})}${input('Актёр озвучивания (необязательно)','cast:'+i+':voiceActor',c.voiceActor||'')}<div class="two">${mediaControl('Аватар персонажа','cast:'+i+':avatar',c.avatar,'image/*')}${mediaControl('Архивная фотография','cast:'+i+':photo',c.photo,'image/*')}</div>${input('Подпись к архивной фотографии','cast:'+i+':caption',c.caption)}</div><div class="actions">${button('↑','cast-up:'+i,'small')}${button('↓','cast-down:'+i,'small')}${button('Удалить','cast-delete:'+i,'small danger')}</div></div>`).join(''):'<p class="muted">Персонажей пока нет.</p>'}</div>`:tab==='walk'?walkGeoJsonPanel(r):`<div class="panel"><div class="space"><h3>Точки маршрута</h3>${button('＋ Добавить точку','add-point','primary')}</div><p class="sub">Порядок определяет начало, конец и последовательность прохождения маршрута.</p>${r.points.length?r.points.map((p,i)=>`<div class="item"><div><span class="number">ТОЧКА ${String(i+1).padStart(2,'0')}</span><br><strong>${escapeHTML(p.name||'Без названия')}</strong><div class="muted">${escapeHTML(p.address||'Адрес не указан')}</div></div><div class="actions">${button('↑','point-up:'+p.id,'small')}${button('↓','point-down:'+p.id,'small')}${button('Открыть','edit-point:'+p.id,'small')}${button('Удалить','delete-point:'+p.id,'small danger')}</div></div>`).join(''):'<p class="muted">В маршруте пока нет точек.</p>'}</div>`}<div class="footerbar"><span class="muted">Черновик виден только редактору. Публичное PWA пока не подключено.</span><div class="actions">${button('Предпросмотр','preview')}${button('Сохранить черновик','save')}${button('Опубликовать','publish','primary')}</div></div></div>`;
 void hydrateAudioPlayers();
+if(tab==='walk')void hydrateEditorWalkMap(r);
 }
 // Маршрут: аудиоспектакль также требует временную ссылку на проигрывание.
 // Вызывается после рендера в конце render().
@@ -698,6 +702,7 @@ function routePreview(r){
  <div class="toolbar"><div><h2>${escapeHTML(r.name||'Маршрут без названия')}</h2><p class="sub">Предпросмотр черновика — посетителям не виден. Данные из текущего редактора, в том числе несохранённые.</p></div>${button('← В редактор','preview-back')}</div>
  <div class="panel"><p class="muted">ГОРОД МУЗЫКИ И ТЕАТРОВ</p><h2>${escapeHTML(r.name||'Название маршрута')}</h2>${previewParas(r.shortDescription)}${r.intro?`<h3>О маршруте</h3>${previewParas(r.intro)}`:''}${r.context?`<h3>Контекст маршрута</h3>${previewParas(r.context)}`:''}
  ${r.audioTitle||r.audioMedia?.key?`<div class="notes"><strong>Аудиоспектакль:</strong> ${escapeHTML(r.audioTitle||'Без названия')}${r.audioMedia?.key?`<audio controls preload="none" data-audio-player="route" data-audio-key="${escapeHTML(r.audioMedia.key)}" style="display:block;max-width:100%;margin-top:8px"></audio>`:''}</div>`:''}</div>
+ ${r.walkGeoJson?walkAlignmentMap(r,inspectWalkAlignment(r),true):''}
  ${cast.length?`<div class="panel"><h3>Действующие лица</h3>${cast.map(c=>`<div class="item"><div><h3>${escapeHTML(c.name||'Без имени')}</h3>${c.voiceActor?`<p class="muted">Озвучивает: ${escapeHTML(c.voiceActor)}</p>`:''}${previewParas(c.text)}${c.caption?`<p class="muted">${escapeHTML(c.caption)}</p>`:''}</div></div>`).join('')}</div>`:''}
  <div class="panel"><h3>Точки маршрута (${points.length})</h3>${points.length?`<div class="tabs">${points.map((p,i)=>`<button class="tab ${p===current?'active':''}" data-action="preview-point:${escapeHTML(p.id)}">${i+1}. ${escapeHTML(p.name||'Без названия')}</button>`).join('')}</div>`:'<p class="muted">Точки ещё не добавлены.</p>'}
  ${current?`<div class="preview"><p class="muted">${escapeHTML(current.address||'Адрес не указан')}</p><h2>${escapeHTML(current.name||'Точка без названия')}</h2>${current.modernName?`<p>${escapeHTML(current.modernName)}</p>`:''}${previewParas(current.summary)}${current.audioTitle||current.audioMedia?.key?`<div class="notes">Аудиофрагмент: ${escapeHTML(current.audioTitle||'Без названия')}${current.audioMedia?.key?`<audio controls preload="none" data-audio-player="point" data-audio-key="${escapeHTML(current.audioMedia.key)}" style="display:block;max-width:100%;margin-top:8px"></audio>`:''}</div>`:''}<hr class="separator">${current.lead?`<div class="lead">${previewParas(current.lead)}</div>`:''}${previewParas(current.history)}${current.accent?`<p class="accent">${escapeHTML(current.accent)}</p>`:''}${current.quote?`<h3>Цитата</h3><blockquote>${previewParas(current.quote)}</blockquote>`:''}${current.fact?`<h3>Интересный факт</h3>${previewParas(current.fact)}`:''}${current.photos?.length?`<h3>Фотогалерея</h3>${current.photos.map(routePhoto).join('')}`:''}</div>`:''}
@@ -800,7 +805,7 @@ function mediaControl(label,key,val,accept='audio/*'){
 }
 function coordinatesControl(p){
   const value=p.latitude!=='' && p.longitude!=='' ? `${p.latitude}, ${p.longitude}` : '';
-  return `<div class="field"><label for="coordinates">Координаты точки (широта, долгота)</label><input id="coordinates" type="text" inputmode="decimal" data-coordinates value="${escapeHTML(value)}" placeholder="59.873416, 30.267199" aria-describedby="coordinates-help"><span class="hint" id="coordinates-help">Откройте нужное место на Яндекс Картах, нажмите на него и скопируйте координаты. Вставьте сюда обе цифры целиком, как на карте: сначала широта, затем долгота. Разделять поля не нужно.</span></div>`;
+  return `<div class="field"><label for="coordinates">Координаты музейного объекта (широта, долгота)</label><input id="coordinates" type="text" inputmode="decimal" data-coordinates value="${escapeHTML(value)}" placeholder="59.873416, 30.267199" aria-describedby="coordinates-help"><span class="hint" id="coordinates-help">Откройте нужное место на Яндекс Картах, нажмите на него и скопируйте координаты. Вставьте сюда обе цифры целиком, как на карте: сначала широта, затем долгота. Разделять поля не нужно.</span></div>`;
 }
 function parseCoordinates(raw){
   const parts=raw.trim().split(/[,;\s]+/).filter(Boolean);
@@ -814,41 +819,50 @@ function parseCoordinates(raw){
 const WALK_GEOJSON_MAX_BYTES=200*1024;
 function inspectWalkGeoJson(doc){
   if(!doc||typeof doc!=='object'||Array.isArray(doc))throw new Error('Файл должен содержать объект GeoJSON.');
-  const supported=['LineString','MultiLineString'];
-  let lines=[];
+  const lines=[];
+  let markers=0;
+  // GeoJSON, экспортированный из Конструктора Яндекс Карт, может включать
+  // нарисованную линию и отдельные маркеры Point. Маркеры не являются
+  // остановками CMS: источником их названий, координат и контента остаётся YDB.
+  const validPosition=position=>Array.isArray(position)&&position.length>=2&&position.length<=3&&
+    position.every(v=>typeof v==='number'&&Number.isFinite(v))&&
+    position[0]>=-180&&position[0]<=180&&position[1]>=-90&&position[1]<=90;
+  const collect=geometry=>{
+    if(!geometry||typeof geometry!=='object')throw new Error('Объект Feature не содержит геометрию.');
+    if(geometry.type==='LineString')lines.push(geometry.coordinates);
+    else if(geometry.type==='MultiLineString'){
+      if(!Array.isArray(geometry.coordinates))throw new Error('Некорректный MultiLineString.');
+      lines.push(...geometry.coordinates);
+    }else if(geometry.type==='Point'){
+      if(!validPosition(geometry.coordinates))throw new Error('Некорректные координаты маркера Point.');
+      markers++;
+    }else if(geometry.type==='MultiPoint'){
+      if(!Array.isArray(geometry.coordinates)||!geometry.coordinates.every(validPosition))
+        throw new Error('Некорректные координаты маркеров MultiPoint.');
+      markers+=geometry.coordinates.length;
+    }else throw new Error('Допустимы только линии пути и точечные маркеры (LineString, MultiLineString, Point, MultiPoint).');
+  };
   if(doc.type==='FeatureCollection'){
     if(!Array.isArray(doc.features)||!doc.features.length)throw new Error('Коллекция GeoJSON не содержит объектов.');
+    if(doc.features.length>1000)throw new Error('В GeoJSON слишком много объектов (максимум 1 000).');
     for(const f of doc.features){
       if(!f||f.type!=='Feature')throw new Error('Некорректный объект Feature.');
-      if(f.geometry?.type==='LineString')lines.push(f.geometry.coordinates);
-      else if(f.geometry?.type==='MultiLineString')lines.push(...f.geometry.coordinates);
-      else throw new Error('В файле допустимы только линии пути (LineString/MultiLineString), без меток и полигонов.');
+      collect(f.geometry);
     }
-  }else if(doc.type==='Feature'){
-    if(doc.geometry?.type==='LineString')lines=[doc.geometry.coordinates];
-    else if(doc.geometry?.type==='MultiLineString')lines=doc.geometry.coordinates;
-    else throw new Error('Геометрия должна быть LineString или MultiLineString.');
-  }else if(doc.type==='LineString')lines=[doc.coordinates];
-  else if(doc.type==='MultiLineString')lines=doc.coordinates;
-  else throw new Error('Поддерживается GeoJSON LineString, MultiLineString, Feature или FeatureCollection с линиями.');
-  if(!lines.length||lines.length>100)throw new Error('Недопустимое количество линий.');
+  }else if(doc.type==='Feature')collect(doc.geometry);
+  else collect(doc);
+  if(!lines.length)throw new Error('В GeoJSON нет пешеходной линии (LineString/MultiLineString). Одних маркеров недостаточно.');
+  if(lines.length>100)throw new Error('Недопустимое количество линий (максимум 100).');
   let vertices=0;
   for(const line of lines){
-    if(!Array.isArray(line)||line.length<2)throw new Error('Каждая линия должна содержать минимум две точки.');
+    if(!Array.isArray(line)||line.length<2)throw new Error('Каждая линия должна содержать минимум две вершины.');
     vertices+=line.length;
     if(vertices>10000)throw new Error('В файле слишком много вершин (максимум 10 000).');
-    for(const position of line){
-      if(!Array.isArray(position)||position.length<2||position.length>3||
-         !position.every(v=>typeof v==='number'&&Number.isFinite(v))||
-         position[0]<-180||position[0]>180||position[1]<-90||position[1]>90){
-        throw new Error('Некорректные координаты. Порядок в GeoJSON: [долгота, широта].');
-      }
-    }
+    if(!line.every(validPosition))throw new Error('Некорректные координаты. Порядок в GeoJSON: [долгота, широта].');
   }
-  return {lines:lines.length,vertices};
+  return {lines:lines.length,vertices,markers};
 }
-// CMS v19: координаты музейных точек — источник истины для маркеров.
-// GeoJSON описывает только линию прогулки. Не меняем координаты точек автоматически.
+// Линия, координаты объекта и опорная точка сохраняются независимо.
 const WALK_POINT_MAX_DISTANCE_M=60;
 const WALK_ORDER_EPS_M=10;
 function walkLines(doc){
@@ -857,6 +871,7 @@ function walkLines(doc){
   if(doc.type==='Feature')return walkLines(doc.geometry);
   if(doc.type==='LineString')return [doc.coordinates];
   if(doc.type==='MultiLineString')return doc.coordinates;
+  // Экспорт Яндекс Конструктора содержит также Point-маркеры; для расчёта пути игнорируем их.
   return [];
 }
 function walkMeters(a,b){
@@ -875,106 +890,427 @@ function walkProjection(point,a,b){
   const t=length2 ? Math.max(0,Math.min(1,(wx*vx+wy*vy)/length2)) : 0;
   return {distance:Math.hypot(wx-t*vx,wy-t*vy),t};
 }
-function inspectWalkAlignment(r){
-  if(!r?.walkGeoJson)return {available:false,issues:[],points:[]};
-  try {inspectWalkGeoJson(r.walkGeoJson)}
-  catch(e){return {available:true,issues:['Некорректный GeoJSON: '+e.message],points:[]}}
-  const lines=walkLines(r.walkGeoJson);
-  let length=0;
-  const segments=[];
-  for(const line of lines){
+// Опорная точка принадлежит конкретной остановке, а не изменяемым координатам объекта.
+const WALK_ANCHOR_TOLERANCE_M=2;
+const WALK_OBJECT_MOVE_M=10;
+const WALK_MATCH_MARGIN_M=15;
+function walkPosition(obj){
+  if(!obj||obj.latitude==null||obj.longitude==null||String(obj.latitude).trim()===''||String(obj.longitude).trim()==='')return null;
+  const lat=Number(obj.latitude),lon=Number(obj.longitude);
+  return Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180?[lon,lat]:null;
+}
+function walkSegments(doc){
+  let length=0;const segments=[];
+  for(const line of walkLines(doc)){
     for(let i=1;i<line.length;i++){
       const a=line[i-1],b=line[i],meters=walkMeters(a,b);
       if(meters>0.01)segments.push({a,b,start:length,meters});
       length+=meters;
     }
   }
-  const issues=[],points=[];
-  let previousDistanceAlong=-Infinity;
-  for(let i=0;i<r.points.length;i++){
-    const p=r.points[i];
-    if(p.latitude==null||p.longitude==null||String(p.latitude).trim()===''||String(p.longitude).trim()===''){
-      issues.push('Точка '+(i+1)+' «'+(p.name||'Без названия')+'»: координаты не заданы.');
-      points.push({point:p,index:i,valid:false});continue;
+  return {segments,length};
+}
+function nearestWalkPosition(position,segments){
+  if(!position)return null;
+  let best=null;
+  for(const s of segments){
+    const q=walkProjection(position,s.a,s.b);
+    if(!best||q.distance<best.distance)best={distance:q.distance,along:s.start+s.meters*q.t,position:[s.a[0]+(s.b[0]-s.a[0])*q.t,s.a[1]+(s.b[1]-s.a[1])*q.t]};
+  }
+  return best;
+}
+function walkMarkers(doc){
+  const result=[];
+  const visit=(g,props={})=>{
+    if(!g)return;
+    if(g.type==='FeatureCollection')g.features.forEach(f=>visit(f));
+    else if(g.type==='Feature')visit(g.geometry,g.properties||{});
+    else if(g.type==='Point'||g.type==='MultiPoint'){
+      const positions=g.type==='Point'?[g.coordinates]:g.coordinates;
+      positions.forEach(position=>{
+        const str=v=>typeof v==='string'?v.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim():'';
+        const name=str(props.name)||str(props.iconCaption)||str(props.balloonContentHeader)||str(props.title);
+        const address=str(props.address)||str(props.description)||str(props.balloonContent);
+        const key=JSON.stringify([position[0],position[1],name,address]);
+        result.push({position:position.slice(0,2),name,address,key,index:result.length});
+      });
     }
-    const lat=Number(p.latitude),lon=Number(p.longitude);
-    if(!Number.isFinite(lat)||!Number.isFinite(lon)||lat < -90||lat>90||lon < -180||lon>180){
-      issues.push('Точка '+(i+1)+': некорректные координаты.');
-      points.push({point:p,index:i,valid:false});continue;
+  };
+  visit(doc);return result;
+}
+function walkAnchor(p,projection,source,marker=null){
+  const actual=walkPosition(p);
+  return {latitude:projection.position[1],longitude:projection.position[0],source,
+    ...(marker?{markerKey:marker.key,markerDistanceM:Math.round(projection.distance)}:{}),
+    ...(actual?{reference:{latitude:actual[1],longitude:actual[0]}}:{})};
+}
+function walkContext(r){
+  if(!r?.walkGeoJson)return null;
+  try{inspectWalkGeoJson(r.walkGeoJson);return walkSegments(r.walkGeoJson);}catch{return null;}
+}
+function routeStopPosition(r,p){
+  // Старые и не имеющие линии маршруты остаются совместимыми; для нового
+  // маршрута с линией публикация требует отдельной опорной точки.
+  return (r.walkGeoJson&&walkPosition(p.walkAnchor))||walkPosition(p);
+}
+function markerMatches(p,m){
+  const norm=s=>String(s||'').normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
+  const name=norm(m.name),address=norm(m.address);
+  return !!((name&&[p.name,p.modernName].some(v=>norm(v)===name))||(address&&norm(p.address)===address));
+}
+function seedWalkAnchors(r,legacyOnly=false){
+  const ctx=walkContext(r);if(!ctx?.segments.length)return 0;
+  const markers=walkMarkers(r.walkGeoJson);
+  const used=new Set(r.points.map(p=>p.walkAnchor?.markerKey).filter(Boolean));
+  let count=0;
+  for(const p of r.points){
+    if(walkPosition(p.walkAnchor)||(legacyOnly&&Object.hasOwn(p,'walkAnchor')))continue;
+    const pos=walkPosition(p);if(!pos)continue;
+    const available=markers.filter(m=>!used.has(m.key));
+    const named=available.filter(m=>markerMatches(p,m));
+    let marker=null;
+    if(named.length===1&&r.points.filter(other=>markerMatches(other,named[0])).length===1)marker=named[0];
+    else if(!named.length){
+      const ranked=available.map(m=>({m,d:walkMeters(pos,m.position)})).sort((a,b)=>a.d-b.d);
+      const nearest=ranked[0];
+      if(nearest&&nearest.d<=WALK_POINT_MAX_DISTANCE_M&&(!ranked[1]||ranked[1].d-nearest.d>=WALK_MATCH_MARGIN_M)&&
+        !r.points.some(other=>other!==p&&walkPosition(other)&&(walkMeters(walkPosition(other),nearest.m.position)<nearest.d+WALK_MATCH_MARGIN_M)))marker=nearest.m;
     }
-    const position=[lon,lat];
-    let best=null;
-    for(const segment of segments){
-      const projection=walkProjection(position,segment.a,segment.b);
-      if(!best||projection.distance<best.distance){
-        best={distance:projection.distance,along:segment.start+segment.meters*projection.t};
+    const projected=nearestWalkPosition(marker?.position||pos,ctx.segments);
+    if(!projected||projected.distance>WALK_POINT_MAX_DISTANCE_M)continue;
+    p.walkAnchor=walkAnchor(p,projected,marker?'geojson':'projection',marker);
+    if(marker)used.add(marker.key);
+    count++;
+  }
+  return count;
+}
+function walkAnchorWarning(p){
+  const pos=walkPosition(p),anchor=walkPosition(p.walkAnchor);
+  if(!pos||!anchor)return '';
+  const ref=walkPosition(p.walkAnchor.reference),separation=walkMeters(pos,anchor);
+  if(ref&&walkMeters(pos,ref)>WALK_OBJECT_MOVE_M)return 'Координаты объекта изменились. Проверьте привязку.';
+  if(separation>WALK_POINT_MAX_DISTANCE_M&&!p.walkAnchor.accepted)return 'Объект далеко от опорной точки. Проверьте привязку.';
+  return '';
+}
+function insertWalkPoint(r,p,ctx){
+  const proposed=nearestWalkPosition(walkPosition(p.walkAnchor),ctx.segments);
+  if(!proposed)return;
+  const others=r.points.filter(v=>v!==p);
+  const index=others.findIndex(v=>{
+    const q=nearestWalkPosition(walkPosition(v.walkAnchor),ctx.segments);
+    return q&&q.along>proposed.along+WALK_ORDER_EPS_M;
+  });
+  others.splice(index<0?others.length:index,0,p);r.points=others;
+}
+function anchorSuggestion(r,p){
+  const ctx=walkContext(r);
+  return ctx&&nearestWalkPosition(walkPosition(p),ctx.segments);
+}
+function walkDistanceLabel(n){
+  return n>=1000?(n/1000).toLocaleString('ru-RU',{maximumFractionDigits:1})+' км':Math.round(n)+' м';
+}
+function walkCandidates(r){
+  const ctx=walkContext(r);if(!ctx?.segments.length)return [];
+  const used=new Set(r.points.map(p=>p.walkAnchor?.markerKey).filter(Boolean));
+  return walkMarkers(r.walkGeoJson).filter(m=>!used.has(m.key)).map(m=>{
+    const projection=nearestWalkPosition(m.position,ctx.segments);
+    const possible=r.points.find(p=>!p.walkAnchor?.markerKey&&(markerMatches(p,m)||(walkPosition(p)&&walkMeters(walkPosition(p),m.position)<15)));
+    return {...m,projection,possible};
+  }).filter(m=>m.projection).sort((a,b)=>a.projection.along-b.projection.along||a.index-b.index);
+}
+function markerPoint(r,m){
+  const p=pointTemplate();
+  p.name=m.name||'Остановка '+(m.index+1);
+  // Яндекс помещает категорию перед адресом в description.
+  p.address=m.address.replace(/^(Музей|Достопримечательность|Баня|Библиотека);\s*/i,'');
+  p.latitude=String(m.position[1]);p.longitude=String(m.position[0]);
+  p.walkAnchor=walkAnchor(p,m.projection,'geojson',m);
+  return p;
+}
+function addWalkCandidates(r,candidates){
+  const ctx=walkContext(r);if(!ctx)return 0;
+  const keys=new Set(r.points.map(p=>p.walkAnchor?.markerKey).filter(Boolean));
+  const next={...r,points:[...r.points]};let added=0;
+  for(const m of candidates){
+    if(keys.has(m.key)||m.possible)continue;
+    const p=markerPoint(r,m);
+    if(next.points.some(q=>normalizedTitle(q.name)===normalizedTitle(p.name)))continue;
+    insertWalkPoint(next,p,ctx);keys.add(m.key);added++;
+  }
+  if(new Blob([JSON.stringify(next)]).size>512*1024)throw new Error('Маршрут превышает лимит документа 512 КБ.');
+  r.points=next.points;return added;
+}
+function walkMapEntries(r,report){
+  const candidates=walkCandidates(r);
+  const items=[...report.points.map(p=>({...p,kind:'stop',sort:p.valid?p.along:Infinity})),
+    ...candidates.map(m=>({kind:'candidate',marker:m,sort:m.projection.along}))].sort((a,b)=>a.sort-b.sort);
+  return items.map((item,i)=>({...item,number:i+1}));
+}
+// Конфигурация карты является временной частью авторизованной сессии.
+// Запрашиваем её только при открытии карты; нет ручного ввода, публичного fallback или записи в хранилища.
+let editorMapConfig={token:null,state:'idle',key:'',promise:null};
+function resetEditorMapConfig(){
+  editorMapConfig={token:null,state:'idle',key:'',promise:null};
+  editorMapDragging=false;editorMapForceScheme=false;editorShowObjects=true;
+}
+function editorMapKey(){
+  return authState==='authenticated'&&sessionToken&&editorMapConfig.token===sessionToken&&editorMapConfig.state==='ready'?editorMapConfig.key:'';
+}
+async function ensureEditorMapConfig(){
+  if(authState!=='authenticated'||!sessionToken)return '';
+  if(editorMapConfig.token!==sessionToken)editorMapConfig={token:sessionToken,state:'idle',key:'',promise:null};
+  const config=editorMapConfig;
+  if(config.promise)return config.promise;
+  if(config.state!=='idle')return editorMapKey();
+  config.state='loading';
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),10000);
+  config.promise=(async()=>{
+    try{
+      const data=await authRequest('/v1/admin/config',{signal:controller.signal});
+      const key=typeof data.yandexMapsApiKey==='string'?data.yandexMapsApiKey.trim():'';
+      config.key=data.mapsEnabled===true?key:'';
+      config.state=config.key?'ready':'disabled';
+    }catch{config.state='error';config.key='';}
+    finally{clearTimeout(timer);config.promise=null;}
+    return editorMapConfig===config?editorMapKey():'';
+  })();
+  return config.promise;
+}
+let editorWalkMap=null,editorWalkMapPromise=null,editorSdkKey='',editorMapDragging=false,editorMapForceScheme=false,editorShowObjects=true;
+let editorObjectOverlays=[];
+// Отображаем расхождение только в пределах локальной схемы; дальние ошибки остаются в проверке.
+function showWalkObject(item){return !!(item.valid&&item.actual&&item.objectDistance>10&&item.objectDistance<500);}
+function walkObjectToggle(){return '<button type="button" class="btn small" data-action="walk-toggle-objects" aria-pressed="'+editorShowObjects+'">'+(editorShowObjects?'Скрыть расположение объектов':'Показать расположение объектов')+'</button>'; }
+function toggleWalkObjects(r){
+  editorShowObjects=!editorShowObjects;
+  if(editorWalkMap){for(const overlay of editorObjectOverlays){if(editorShowObjects)editorWalkMap.geoObjects.add(overlay);else editorWalkMap.geoObjects.remove(overlay);}}
+  const fallback=document.querySelector('[data-walk-map-fallback]');if(fallback)fallback.innerHTML=walkAlignmentMap(r,inspectWalkAlignment(r),false,editorShowObjects);
+  const toggle=document.querySelector('[data-walk-object-toggle]');if(toggle)toggle.innerHTML=walkObjectToggle();
+  const legend=document.querySelector('[data-walk-object-legend]');if(legend)legend.hidden=!editorShowObjects;
+}
+function editorMapControls(mode){
+  if(mode==='map')return button('Показать схему','walk-map-view','small')+button(editorMapDragging?'Завершить перемещение':'Переместить остановки','walk-map-edit','small');
+  if(mode==='scheme')return button('Показать карту','walk-map-view','small');
+  if(mode==='error')return button('Повторить загрузку карты','walk-map-retry','small');
+  return '';
+}
+function destroyEditorWalkMap(){
+  if(editorWalkMap){try{editorWalkMap.destroy();}catch{}editorWalkMap=null;}
+  editorObjectOverlays=[];
+}
+function loadEditorYandexMap(){
+  const key=editorMapKey();
+  if(!key)return Promise.reject(new Error('Map configuration unavailable'));
+  if(editorSdkKey&&editorSdkKey!==key)return Promise.reject(new Error('MAP_KEY_CHANGED'));
+  if(window.ymaps){editorSdkKey=key;return new Promise((resolve,reject)=>window.ymaps.ready(()=>resolve(window.ymaps),reject));}
+  if(editorWalkMapPromise)return editorWalkMapPromise;
+  editorSdkKey=key;
+  editorWalkMapPromise=new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    script.src='https://api-maps.yandex.ru/2.1/?lang=ru_RU&apikey='+encodeURIComponent(key);
+    script.async=true;
+    let done=false;
+    const finish=(error)=>{if(done)return;done=true;clearTimeout(timer);if(error){script.remove();reject(error);}else resolve(window.ymaps);};
+    const timer=setTimeout(()=>finish(new Error('Карта не ответила.')),12000);
+    script.onerror=()=>finish(new Error('Яндекс Карты недоступны.'));
+    script.onload=()=>window.ymaps?window.ymaps.ready(()=>finish(),()=>finish(new Error('Ошибка API карты.'))):finish(new Error('API не загрузился.'));
+    document.head.append(script);
+  }).catch(error=>{editorWalkMapPromise=null;if(!window.ymaps)editorSdkKey='';throw error;});
+  return editorWalkMapPromise;
+}
+function focusWalkCandidate(index){
+  const el=document.getElementById('walk-candidate-'+index);
+  if(el){el.scrollIntoView({block:'center',behavior:'smooth'});el.focus({preventScroll:true});}
+}
+async function hydrateEditorWalkMap(r){
+  const host=document.querySelector('[data-walk-map-host]');
+  if(!host||editorMapForceScheme)return;
+  const status=document.querySelector('[data-walk-map-status]'),fallback=document.querySelector('[data-walk-map-fallback]'),controls=document.querySelector('[data-walk-map-controls]');
+  const token=sessionToken;
+  const active=()=>host.isConnected&&route()===r&&authState==='authenticated'&&sessionToken===token&&!editorMapForceScheme;
+  if(!active())return;
+  try{
+    const key=await ensureEditorMapConfig();
+    if(!active())return;
+    if(!key){
+      if(status)status.textContent=editorMapConfig.state==='disabled'?'Карта не настроена на сервере. Можно продолжить по схеме.':'Не удалось получить настройки карты. Можно продолжить по схеме.';
+      if(controls)controls.innerHTML=editorMapControls('error');
+      return;
+    }
+    if(status)status.textContent='Загружаем Яндекс Карту…';
+    const ymaps=await loadEditorYandexMap();
+    if(!active())return;
+    const report=inspectWalkAlignment(r);if(!report.lines?.length)return;
+    const toMap=p=>[p[1],p[0]];
+    host.hidden=false;
+    const map=new ymaps.Map(host,{center:toMap(report.lines[0][0]),zoom:15,controls:['zoomControl','fullscreenControl']},{suppressMapOpenBlock:true});
+    editorWalkMap=map;
+    for(const line of report.lines)map.geoObjects.add(new ymaps.Polyline(line.map(toMap),{}, {strokeColor:'#a45d3f',strokeWidth:5,strokeOpacity:0.9}));
+    const items=walkMapEntries(r,report);
+    for(const item of items){
+      if(item.kind==='candidate'){
+        const m=item.marker;
+        const pin=new ymaps.Placemark(toMap(m.projection.position),{iconContent:String(item.number),hintContent:escapeHTML(m.name||'Новая остановка')},{preset:'islands#orangeCircleIcon',openBalloonOnClick:false});
+        pin.events.add('click',()=>focusWalkCandidate(m.index));map.geoObjects.add(pin);continue;
+      }
+      if(!item.valid)continue;
+      const p=item.point,bad=item.tooFar||item.outOfOrder;
+      const pin=new ymaps.Placemark(toMap(item.position),{iconContent:String(item.number),hintContent:escapeHTML(p.name||'Остановка')},{preset:bad?'islands#redCircleIcon':'islands#greenCircleIcon',draggable:editorMapDragging,openBalloonOnClick:false});
+      pin.events.add('click',()=>{if(editorMapDragging)return;currentPoint=p.id;screen='point';render();window.scrollTo(0,0);});
+      pin.events.add('dragend',()=>{
+        if(!editorMapDragging||route()!==r)return;
+        const coord=pin.geometry.getCoordinates();
+        applyWalkAnchor(r,p,[coord[1],coord[0]],'manual');render();
+      });
+      map.geoObjects.add(pin);
+      if(showWalkObject(item)){
+        const link=new ymaps.Polyline([toMap(item.position),toMap(item.actual)],{hintContent:'Расстояние до объекта: '+walkDistanceLabel(item.objectDistance)+' (не пешеходный путь)'},{strokeColor:'#777777',strokeWidth:2,strokeStyle:'shortdash'});
+        const objectPin=new ymaps.Placemark(toMap(item.actual),{hintContent:escapeHTML('Расположение объекта: '+p.name+' · '+walkDistanceLabel(item.objectDistance)+' от остановки')},{preset:'islands#grayDotIcon',openBalloonOnClick:false,zIndex:50});
+        objectPin.events.add('click',()=>{if(editorMapDragging)return;currentPoint=p.id;screen='point';render();window.scrollTo(0,0);});
+        editorObjectOverlays.push(link,objectPin);
+        if(editorShowObjects){map.geoObjects.add(link);map.geoObjects.add(objectPin);}
       }
     }
-    if(!best){issues.push('GeoJSON не содержит ненулевых участков.');break}
-    const tooFar=best.distance>WALK_POINT_MAX_DISTANCE_M;
-    const outOfOrder=previousDistanceAlong!==-Infinity && best.along+WALK_ORDER_EPS_M<previousDistanceAlong;
-    if(tooFar)issues.push('Точка '+(i+1)+' «'+(p.name||'Без названия')+'» удалена от линии на '+Math.round(best.distance)+' м (допустимо до '+WALK_POINT_MAX_DISTANCE_M+' м).');
-    if(outOfOrder)issues.push('Нарушена последовательность: точка '+(i+1)+' «'+(p.name||'Без названия')+'» расположена на линии раньше предыдущей точки.');
-    points.push({point:p,index:i,valid:true,position,...best,tooFar,outOfOrder});
-    previousDistanceAlong=best.along;
+    const bounds=map.geoObjects.getBounds();if(bounds)await map.setBounds(bounds,{checkZoomRange:true,zoomMargin:35});
+    if(!active()||editorWalkMap!==map)return;
+    if(fallback)fallback.hidden=true;
+    if(controls)controls.innerHTML=editorMapControls('map');
+    if(status)status.textContent=editorMapDragging?'Перетащите остановку — она привяжется к линии.':'Нажмите на остановку, чтобы открыть карточку.';
+  }catch(error){
+    if(!active())return;
+    destroyEditorWalkMap();host.hidden=true;if(fallback)fallback.hidden=false;
+    if(status)status.textContent=error.message==='MAP_KEY_CHANGED'?'Настройки карты изменились. Сохраните черновик и обновите страницу.':'Карта недоступна. Можно продолжить по схеме.';
+    if(controls)controls.innerHTML=error.message==='MAP_KEY_CHANGED'?'':editorMapControls('error');
   }
-  // Первая и последняя музейные точки должны быть рядом с началом и концом пути.
-  if(points.length&&lines.length){
-    const first=points[0],last=points[points.length-1];
-    if(first.valid&&walkMeters(first.position,lines[0][0])>WALK_POINT_MAX_DISTANCE_M)
-      issues.push('Начало GeoJSON находится дальше '+WALK_POINT_MAX_DISTANCE_M+' м от первой точки маршрута.');
-    const endLine=lines[lines.length-1];
-    if(last.valid&&walkMeters(last.position,endLine[endLine.length-1])>WALK_POINT_MAX_DISTANCE_M)
-      issues.push('Конец GeoJSON находится дальше '+WALK_POINT_MAX_DISTANCE_M+' м от последней точки маршрута.');
-  }
-  return {available:true,issues,points,lines,length};
 }
-function walkAlignmentMap(r,alignment){
+function anchorEditor(r,p){
+  if(!r.walkGeoJson)return '';
+  const a=walkPosition(p.walkAnchor),s=anchorSuggestion(r,p),warning=walkAnchorWarning(p);
+  const ctx=walkContext(r),nearest=a&&ctx&&nearestWalkPosition(a,ctx.segments);
+  const bad=!a||!nearest||nearest.distance>WALK_ANCHOR_TOLERANCE_M;
+  const actual=walkPosition(p);
+  const options=(ctx?walkMarkers(r.walkGeoJson):[]).filter(m=>!r.points.some(q=>q!==p&&q.walkAnchor?.markerKey===m.key));
+  return `<div class="anchor-status ${bad||warning?'review':'good'}"><div class="space"><div><strong>${bad?'Привяжите остановку к маршруту':warning?'Проверьте привязку остановки':'✓ Остановка согласована с маршрутом'}</strong>
+  ${warning?`<p>${escapeHTML(warning)}</p>`:''}${a&&actual?`<span class="anchor-distance">Расстояние до объекта: ${walkDistanceLabel(walkMeters(a,actual))}</span>`:''}</div>${button('К маршруту','anchor-walk','small')}</div>
+  ${bad&&s?button('Привязать к ближайшей линии','anchor-project:'+escapeHTML(p.id),'primary'):''}
+  <details ${bad||warning?'open':''}><summary>Настройки привязки</summary>
+    <p class="hint">Координаты остановки не меняются при редактировании адреса или координат объекта.</p>
+    <p>Опорная точка: ${a?escapeHTML(a[1].toFixed(7)+', '+a[0].toFixed(7)):'не задана'}</p>
+    ${s?`<p>Ближайшее место на линии: ${walkDistanceLabel(s.distance)} от объекта.</p>`:''}
+    <div class="actions">${s&&a?button('Перепривязать к ближайшей линии','anchor-project:'+escapeHTML(p.id)):''}${button('Задать вручную','anchor-manual:'+escapeHTML(p.id))}${a&&warning?button('Оставить опорную точку','anchor-keep:'+escapeHTML(p.id)):''}</div>
+    ${options.length?`<div class="field"><label>Маркер из GeoJSON</label><select data-anchor-marker="${escapeHTML(p.id)}"><option value="">Выберите маркер…</option>${options.map(m=>`<option value="${m.index}" ${p.walkAnchor?.markerKey===m.key?'selected':''}>${escapeHTML(m.name||m.address||'Маркер '+(m.index+1))}</option>`).join('')}</select></div>`:''}
+  </details></div>`;
+}
+function applyWalkAnchor(r,p,position,source,marker=null){
+  const ctx=walkContext(r),projection=ctx&&nearestWalkPosition(position,ctx.segments);
+  if(!projection){notice('Нет корректной линии для привязки.');return false;}
+  const actual=walkPosition(p),gap=actual?walkMeters(actual,projection.position):0;
+  if((projection.distance>WALK_POINT_MAX_DISTANCE_M||gap>WALK_POINT_MAX_DISTANCE_M)&&!confirm('Расстояние до точки на линии велико. Это не маршрут к объекту. Создать привязку для проверки?'))return false;
+  const isNew=!walkPosition(p.walkAnchor);
+  const previousKey=p.walkAnchor?.markerKey;
+  p.walkAnchor=walkAnchor(p,projection,source,marker);
+  if(!marker&&previousKey)p.walkAnchor.markerKey=previousKey;
+  if(isNew)insertWalkPoint(r,p,ctx);
+  persist();return true;
+}
+function inspectWalkAlignment(r){
+  if(!r?.walkGeoJson)return {available:false,issues:[],warnings:[],points:[]};
+  const ctx=walkContext(r);
+  if(!ctx?.segments.length)return {available:true,issues:['Некорректный GeoJSON или нет ненулевых участков.'],warnings:[],points:[]};
+  const lines=walkLines(r.walkGeoJson),issues=[],warnings=[],points=[];
+  let previousDistanceAlong=-Infinity;
+  for(let i=0;i<r.points.length;i++){
+    const p=r.points[i],title='Точка '+(i+1)+' «'+(p.name||'Без названия')+'»',actual=walkPosition(p),position=walkPosition(p.walkAnchor);
+    if(!position){
+      issues.push(title+': опорная точка не задана.');
+      points.push({point:p,index:i,valid:false,actual});continue;
+    }
+    const best=nearestWalkPosition(position,ctx.segments);
+    const tooFar=best.distance>WALK_ANCHOR_TOLERANCE_M;
+    const outOfOrder=best.along+WALK_ORDER_EPS_M<previousDistanceAlong;
+    if(tooFar)issues.push(title+': опорная точка отстоит от линии на '+Math.round(best.distance)+' м. Перепривяжите её.');
+    if(outOfOrder)issues.push(title+': нарушен порядок прохождения.');
+    const warning=walkAnchorWarning(p);
+    if(warning)warnings.push(title+': '+warning);
+    points.push({point:p,index:i,valid:true,position,actual,distance:best.distance,along:best.along,tooFar,outOfOrder,warning,objectDistance:actual?walkMeters(actual,position):null});
+    previousDistanceAlong=Math.max(previousDistanceAlong,best.along);
+  }
+  if(points.length){
+    const first=points[0],last=points.at(-1),endLine=lines.at(-1);
+    if(first.valid&&walkMeters(first.position,lines[0][0])>WALK_POINT_MAX_DISTANCE_M)issues.push('Начало линии дальше 60 м от первой остановки.');
+    if(last.valid&&walkMeters(last.position,endLine.at(-1))>WALK_POINT_MAX_DISTANCE_M)issues.push('Конец линии дальше 60 м от последней остановки.');
+  }
+  return {available:true,issues,warnings,points,lines,length:ctx.length};
+}
+function walkAlignmentMap(r,alignment,publicView=false,showObjects=true){
   if(!alignment.lines?.length)return '';
   const linePositions=alignment.lines.flat();
-  const positions=[...linePositions,...alignment.points.filter(v=>v.valid).map(v=>v.position)];
+  const mapItems=walkMapEntries(r,alignment);
+  const candidates=publicView?[]:mapItems.filter(item=>item.kind==='candidate');
+  const positions=[...linePositions,...alignment.points.filter(v=>v.valid).map(v=>v.position),...candidates.map(v=>v.marker.projection.position),...(!publicView&&showObjects?alignment.points.filter(showWalkObject).map(v=>v.actual):[])];
   const latCenter=positions.reduce((sum,p)=>sum+p[1],0)/positions.length;
   const sx=Math.max(0.01,Math.cos(latCenter*Math.PI/180));
   const xs=positions.map(p=>p[0]*sx),ys=positions.map(p=>p[1]);
   const loX=Math.min(...xs),hiX=Math.max(...xs),loY=Math.min(...ys),hiY=Math.max(...ys);
   const width=Math.max(hiX-loX,0.00005),height=Math.max(hiY-loY,0.00005);
-  const project=p=>[20+(p[0]*sx-loX)/width*560,280-(p[1]-loY)/height*260];
+  const scale=Math.min(560/width,260/height);
+  const project=p=>[300+(p[0]*sx-(loX+hiX)/2)*scale,150-(p[1]-(loY+hiY)/2)*scale];
   const paths=alignment.lines.map(line=>{
     const pairs=line.map(project);
     return `<polyline points="${pairs.map(a=>a.map(v=>v.toFixed(2)).join(',')).join(' ')}" fill="none" stroke="#b36b42" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>`;
   }).join('');
   const markers=alignment.points.filter(p=>p.valid).map(p=>{
     const [x,y]=project(p.position),bad=p.tooFar||p.outOfOrder;
-    return `<g><circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="10" fill="${bad?'#ae3939':'#287d62'}" stroke="white" stroke-width="2"/><text x="${x.toFixed(2)}" y="${(y+3.5).toFixed(2)}" font-size="10" fill="white" font-weight="bold" text-anchor="middle">${p.index+1}</text><title>${escapeHTML((p.point.name||'Точка')+' — '+Math.round(p.distance)+' м от линии')}</title></g>`;
+    return `<g><circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="10" fill="${bad?'#ae3939':'#287d62'}" stroke="white" stroke-width="2"/><text x="${x.toFixed(2)}" y="${(y+3.5).toFixed(2)}" font-size="10" fill="white" font-weight="bold" text-anchor="middle">${publicView?p.index+1:(mapItems.find(v=>v.kind==='stop'&&v.point.id===p.point.id)?.number??p.index+1)}</text><title>${escapeHTML((p.point.name||'Точка')+' — '+Math.round(p.distance)+' м от линии')}</title></g>`;
   }).join('');
-  return `<div style="margin:14px 0"><strong>Схема пути и музейных точек</strong><p class="hint">Схематический вид по координатам, не карта улиц. Оранжевый — путь; зелёный — точка в пределах 60 м; красный — отклонение или ошибка порядка.</p><svg viewBox="0 0 600 300" role="img" aria-label="Схема GeoJSON и точек маршрута" style="width:100%;height:auto;max-height:380px;background:#f6f3ef;border:1px solid #d9d4cd;border-radius:10px">${paths}${markers}</svg></div>`;
+  const unbound=candidates.map(({marker,number})=>{const [x,y]=project(marker.projection.position);return `<g><circle cx="${x}" cy="${y}" r="9" fill="#c48735" stroke="white" stroke-width="2"/><text x="${x}" y="${y+3.5}" font-size="10" fill="white" text-anchor="middle">${number}</text><title>${escapeHTML(marker.name||'Доступная остановка')}</title></g>`;}).join('');
+  const objects=publicView||!showObjects?'':alignment.points.filter(showWalkObject).map(p=>{
+    const [x,y]=project(p.actual);
+    const link=p.valid?project(p.position):null;
+    return `<g>${link?`<line x1="${x}" y1="${y}" x2="${link[0]}" y2="${link[1]}" stroke="#777" stroke-dasharray="4 3"/>`:''}<circle cx="${x}" cy="${y}" r="5" fill="#6b7280" stroke="white" stroke-width="1"/><title>${escapeHTML((p.point.name||'Точка')+' — расположение объекта, '+walkDistanceLabel(p.objectDistance)+' от остановки; пунктир не является пешеходным путём')}</title></g>`;
+  }).join('');
+  return `<div style="margin:14px 0">${publicView?'<strong>Предпросмотр остановок прогулки</strong><p class="hint">Схема, не карта улиц.</p>':''}<svg viewBox="0 0 600 300" role="img" aria-label="Схема GeoJSON и точек маршрута" style="width:100%;height:auto;max-height:380px;background:#f6f3ef;border:1px solid #d9d4cd;border-radius:10px">${paths}${objects}${unbound}${markers}</svg></div>`;
 }
 function walkAlignmentPanel(r){
-  if(!r.walkGeoJson)return '<p class="hint">Загрузите GeoJSON, чтобы проверить координаты точек и порядок прохождения.</p>';
-  const report=inspectWalkAlignment(r);
-  const status=report.issues.length
-    ? `<p role="alert" style="color:#a63a36"><strong>Проверка обнаружила ${report.issues.length} несоответствий. Публикация будет заблокирована.</strong></p><ul>${report.issues.map(t=>'<li>'+escapeHTML(t)+'</li>').join('')}</ul>`
-    : `<p style="color:#287d62"><strong>Проверка пройдена: ${report.points.length} точек согласованы с линией и порядком прохождения.</strong></p>`;
-  const rows=report.points.map(p=>`<tr><td style="padding:6px">${p.index+1}. ${escapeHTML(p.point.name||'Без названия')}</td><td style="padding:6px">${p.valid?Math.round(p.distance)+' м':'Нет координат'}</td><td style="padding:6px">${!p.valid?'Не проверена':p.tooFar||p.outOfOrder?'Проверить':'OK'}</td></tr>`).join('');
-  return `<div class="panel" style="margin-top:16px"><h3>Согласованность линии и точек</h3>${status}${walkAlignmentMap(r,report)}${rows?`<table style="width:100%;text-align:left"><thead><tr><th>Точка CMS</th><th>От линии</th><th>Статус</th></tr></thead><tbody>${rows}</tbody></table>`:''}<p class="hint">Порог 60 м — предварительная редакционная настройка, не точность GPS. Для пересечений и петель порядок дополнительно проверяйте визуально.</p></div>`;
+  if(!r.walkGeoJson)return '';
+  const report=inspectWalkAlignment(r),available=walkCandidates(r),items=walkMapEntries(r,report);
+  const eligible=available.filter(m=>!m.possible&&!r.points.some(p=>normalizedTitle(p.name)===normalizedTitle(m.name)));
+  const incomplete=available.length>0;
+  // During ongoing import, endpoint warnings are expected; keep full publication validation.
+  const relevant=report.issues.filter(t=>!(incomplete&&/^(Начало|Конец) линии/.test(t)));
+  const status=relevant.length?`<div class="walk-alert error"><strong>Необходимо проверить маршрут перед публикацией</strong><ul>${relevant.map(t=>'<li>'+escapeHTML(t)+'</li>').join('')}</ul></div>`:
+    incomplete?`<div class="walk-alert"><strong>Добавьте оставшиеся остановки или выберите нужные маркеры.</strong></div>`:r.points.length?`<div class="walk-alert success"><strong>✓ Остановки согласованы с линией</strong></div>`:'';
+  const warnings=report.warnings.length?`<div class="walk-alert"><strong>Требуют внимания (публикацию не блокируют)</strong><ul>${report.warnings.map(t=>'<li>'+escapeHTML(t)+'</li>').join('')}</ul></div>`:'';
+  const rows=items.map(({kind,point:p,index,valid,tooFar,outOfOrder,warning,objectDistance,marker:m,number})=>{
+    if(kind==='candidate'){
+      const duplicate=m.possible||r.points.find(p=>normalizedTitle(p.name)===normalizedTitle(m.name));
+      return `<div class="walk-stop candidate" id="walk-candidate-${m.index}" tabindex="-1"><span class="walk-number pending">${number}</span><div class="walk-stop-text"><strong>${escapeHTML(m.name||'Маркер '+(m.index+1))}</strong><span>${escapeHTML(m.address)}</span>${m.projection.distance>WALK_POINT_MAX_DISTANCE_M?`<span class="walk-review">До линии: ${walkDistanceLabel(m.projection.distance)} — проверьте маршрут</span>`:''}${duplicate?'<span class="walk-review">Возможно, объект уже добавлен. Выберите маркер в его карточке.</span>':''}</div>${duplicate?button('Открыть','anchor-open:'+escapeHTML(duplicate.id),'small'):button('Добавить','anchor-add-marker:'+m.index,'small')}</div>`;
+    }
+    const bad=!valid||tooFar||outOfOrder;
+    return `<div class="walk-stop"><span class="walk-number ${bad?'problem':''}">${number}</span><div class="walk-stop-text"><strong>${escapeHTML(p.name||'Без названия')}</strong><span>${escapeHTML(p.address||'Адрес не указан')}</span><span class="${bad||warning?'walk-review':'walk-ok'}">${bad?'Нужно настроить остановку':warning?'Проверьте координаты':'✓ Согласовано'}${objectDistance!=null?' · '+walkDistanceLabel(objectDistance)+' от объекта':''}</span></div>${button('Открыть','anchor-open:'+escapeHTML(p.id),'small')}</div>`;
+  }).join('');
+  return `<div class="panel walk-panel"><div class="space walk-map-heading"><h3>Маршрут на карте</h3><div class="actions" data-walk-map-controls>${editorMapControls(editorMapForceScheme?'scheme':'loading')}</div></div>
+    <p class="hint" data-walk-map-status role="status">${editorMapForceScheme?'Схема маршрута.':'Подключаем карту…'}</p>
+    <div class="walk-map-host" data-walk-map-host hidden></div><div data-walk-map-fallback>${walkAlignmentMap(r,report,false,editorShowObjects)}</div>
+    <div class="walk-legend"><span><i class="walk-number"></i>Остановка маршрута</span><span><i class="walk-number pending"></i>Можно добавить</span><span><i class="walk-number problem"></i>Проверить привязку</span>${report.points.some(showWalkObject)?`<div class="walk-object-legend" data-walk-object-legend ${editorShowObjects?'':'hidden'}><span><i class="walk-object-dot"></i>Расположение объекта</span><span><i class="walk-object-link"></i>Расстояние до объекта (не пешеходный путь)</span></div><div data-walk-object-toggle>${walkObjectToggle()}</div>`:''}</div>
+    ${status}${warnings}
+    <div class="space walk-stops-heading"><h3>Остановки маршрута</h3>${eligible.length?button('Добавить '+(r.points.length?'оставшиеся ':'все ')+'('+eligible.length+')','anchor-add-all','primary'):''}</div>
+    <p class="hint">Номера показывают предлагаемую последовательность по линии. Фактический порядок карточек — во вкладке «Точки».</p>${rows||'<p class="muted">Добавьте точку вручную во вкладке «Точки».</p>'}
+    ${report.points.some(p=>!p.valid)?button('Привязать недостающие остановки','anchor-seed'):''}
+    ${report.points.some(p=>p.outOfOrder)?button('Упорядочить по линии','anchor-sort'):''}
+    <details class="walk-technical"><summary>Проверка маршрута</summary>${report.issues.length?`<ul>${report.issues.map(t=>'<li>'+escapeHTML(t)+'</li>').join('')}</ul>`:'<p>Ошибок геометрии нет.</p>'}<p class="hint">Публикация требует опоры на линии и корректного порядка. Проверьте начало и конец, а при петлях — последовательность вручную.</p></details>
+  </div>`;
 }
 function walkGeoJsonPanel(r){
-  let status='Пешеходная линия ещё не загружена.';
-  if(r.walkGeoJson){
-    try{
-      const details=inspectWalkGeoJson(r.walkGeoJson);
-      status=`${escapeHTML(r.walkGeoJsonName||'Маршрут.geojson')} · линий: ${details.lines}, вершин: ${details.vertices}`;
-    }catch(error){status='Внимание: сохранённая геометрия некорректна — '+escapeHTML(error.message);}
-  }
-  return `<div class="panel"><h3>Пешеходный путь (GeoJSON)</h3>
-    <p class="sub">Загрузите вручную подготовленный GeoJSON с линией прохода по улицам. Это не автоматическая маршрутизация. GPS посетителя обрабатывается отдельно на клиенте.</p>
-    <div class="field"><label>GeoJSON маршрута</label>
-      <input type="file" accept=".geojson,.json,application/geo+json,application/json" data-walk-geojson>
-      <span class="hint">${status}</span>
-      <span class="hint">Принимается LineString или MultiLineString, в том числе внутри FeatureCollection; до 200 КБ. Изменения попадут в YDB только после «Сохранить черновик».</span>
-    </div>
-    ${r.walkGeoJson?`<div class="actions">${button('Скачать GeoJSON','download-geojson')}${button('Удалить линию','remove-geojson','danger')}</div>`:''}
-  </div>${walkAlignmentPanel(r)}`;
+  let details=null;try{if(r.walkGeoJson)details=inspectWalkGeoJson(r.walkGeoJson);}catch{}
+  const count=details?.markers||0,remaining=details?walkCandidates(r).length:0,linked=count-remaining;
+  return `<div class="panel walk-upload"><h3>Пешеходный путь</h3>
+    ${details?`<div class="walk-file-success"><div class="walk-file-icon" aria-hidden="true">✓</div><div class="walk-file-name"><strong>Файл загружен</strong><span>${escapeHTML(r.walkGeoJsonName||'Маршрут.geojson')}</span><small>${details.lines} линий · ${details.vertices} вершин · ${count} маркеров</small></div>${button('Заменить файл','walk-choose-file')}</div>`:`<div class="walk-file-empty"><strong>${r.walkGeoJson?'Файл требует проверки':'Загрузите пешеходный маршрут'}</strong><p>Экспортируйте маршрут из Конструктора Яндекс Карт в формате GeoJSON (до 200 КБ).</p>${button('Выбрать файл','walk-choose-file','primary')}</div>`}
+    <input id="walk-geo-file" class="walk-file-input" hidden type="file" accept=".geojson,.json,application/geo+json,application/json" data-walk-geojson aria-label="Загрузить GeoJSON">
+    ${count?`<div class="walk-progress"><div class="space"><span>Маркеров добавлено: <strong>${linked} из ${count}</strong></span><span>${remaining?remaining+' осталось':'Все добавлены'}</span></div><progress max="${count}" value="${linked}"></progress></div>`:''}
+    ${r.walkGeoJson?`<div class="actions walk-file-actions">${button('Скачать исходный файл','download-geojson','small')}${button('Удалить линию','remove-geojson','small danger')}</div>`:''}
+    </div>${walkAlignmentPanel(r)}`;
 }
 async function loadWalkGeoJson(file,source){
   const r=route();if(!r||!file)return;
@@ -982,15 +1318,17 @@ async function loadWalkGeoJson(file,source){
   if(!file.size||file.size>WALK_GEOJSON_MAX_BYTES){notice('Размер GeoJSON должен быть от 1 байта до 200 КБ.');source.value='';return;}
   try{
     const parsed=JSON.parse(await file.text());
+    if(route()!==r||savingDraft||publishingRoute||pendingPhotoUploads.size)throw new Error('Маршрут изменился или выполняется сохранение. Повторите импорт.');
     const info=inspectWalkGeoJson(parsed);
+    if(!walkSegments(parsed).segments.length)throw new Error('В GeoJSON нет ненулевого участка пути.');
     // В YDB храним GeoJSON в исходной семантике, без зависимости от Object Storage.
-    const previous=r.walkGeoJson,previousName=r.walkGeoJsonName;
-    r.walkGeoJson=parsed;r.walkGeoJsonName=file.name;
-    if(new Blob([JSON.stringify(r)]).size>512*1024){
-      r.walkGeoJson=previous;r.walkGeoJsonName=previousName;
+    const candidate=JSON.parse(JSON.stringify(r));
+    candidate.walkGeoJson=parsed;candidate.walkGeoJsonName=file.name;
+    const created=seedWalkAnchors(candidate);
+    if(new Blob([JSON.stringify(candidate)]).size>512*1024){
       throw new Error('Маршрут вместе с GeoJSON превышает лимит документа YDB 512 КБ.');
     }
-    persist();render();notice(`GeoJSON загружен: ${info.lines} линий, ${info.vertices} вершин. Проверьте согласованность точек и сохраните черновик.`);
+    Object.assign(r,candidate);persist();render();notice(`Файл загружен. Маркеров: ${info.markers}. Проверьте остановки и сохраните черновик.`);
   }catch(error){source.value='';notice('GeoJSON не принят: '+(error?.message||'ошибка чтения'));}
 }
 function downloadWalkGeoJson(){
@@ -1017,10 +1355,18 @@ document.addEventListener('change',e=>{
   if(authState!=='authenticated')return;
   if(e.target.hasAttribute('data-coordinates')){
     const p=point();if(!p)return;
-    if(!e.target.value.trim()){p.latitude='';p.longitude='';persist();e.target.setCustomValidity('');return;}
+    if(!e.target.value.trim()){p.latitude='';p.longitude='';persist();e.target.setCustomValidity('');const details=document.querySelector('[data-anchor-details]');if(details)details.innerHTML=anchorEditor(route(),p);return;}
     const v=parseCoordinates(e.target.value);
     if(!v){e.target.setCustomValidity('Введите две координаты, например: 59.873416, 30.267199');e.target.reportValidity();return;}
-    e.target.setCustomValidity('');Object.assign(p,v);e.target.value=`${v.latitude}, ${v.longitude}`;persist();notice('Координаты сохранены');return;
+    e.target.setCustomValidity('');Object.assign(p,v);e.target.value=`${v.latitude}, ${v.longitude}`;persist();notice(walkAnchorWarning(p)||'Координаты объекта изменены; линия не меняется.');const details=document.querySelector('[data-anchor-details]');if(details)details.innerHTML=anchorEditor(route(),p);return;
+  }
+  if(e.target.hasAttribute('data-anchor-marker')){
+    if(e.target.value==='')return;
+    const r=route(),p=r?.points.find(p=>p.id===e.target.dataset.anchorMarker);
+    const marker=r&&walkMarkers(r.walkGeoJson)[Number(e.target.value)];
+    if(p&&marker&&!r.points.some(q=>q!==p&&q.walkAnchor?.markerKey===marker.key)&&applyWalkAnchor(r,p,marker.position,'geojson',marker))render();
+    else e.target.value='';
+    return;
   }
   if(e.target.hasAttribute('data-walk-geojson')){
     const file=e.target.files?.[0];if(file)void loadWalkGeoJson(file,e.target);return;
@@ -1051,7 +1397,37 @@ case'events':if (!leavePendingRoute()) return;screen='events';break;
 case'new-event':{const v=eventTemplate();events.push(v);currentEvent=v.id;persistEvents();screen='event';break}
 case'edit-event':currentEvent=arg;screen='event';break;
 case'delete-event':if(confirm('Удалить мероприятие из черновиков афиши?')){events=events.filter(v=>v.id!==arg);persistEvents()}break;
-case'save-event':{const v=event();if(!v)return;const missing=[['Название',v.title],['Дата',v.date],['Время',v.time],['Площадка',v.venue],['Краткое описание',v.description]].filter(x=>!String(x[1]||'').trim());if(missing.length){notice('Заполните: '+missing.map(x=>x[0]).join(', '));return}if(v.url&& !/^https?:\/\/[^\s]+$/i.test(v.url)){notice('Ссылка должна начинаться с https:// или http://');return}persistEvents();notice('Событие сохранено в этом браузере');return} case'new-route':{if (!leavePendingRoute()) return;const v=routeTemplate();routes.push(v);pendingRouteIds.add(v.id);currentRoute=v.id;screen='route';tab='main';notice('Новый маршрут временный: появится в списке только после успешного сохранения в YDB.');break}case'edit-route':notice('Открывайте маршрут из списка YDB.');return;case'delete-route':if(confirm('Удалить локальный черновик маршрута со всеми точками?')){routes=routes.filter(v=>v.id!==arg);pendingRouteIds.delete(arg);persist()}break;case'back-route':if(pendingPhotoUploads.size){notice('Дождитесь окончания загрузки.');return;}screen='route';tab='points';break;case'preview':if(pendingPhotoUploads.size){notice('Дождитесь окончания загрузки.');return;}previewReturnScreen=screen;previewPointId=currentPoint;screen='preview';break;case'preview-back':screen=previewReturnScreen;break;case'preview-point':previewPointId=arg;break;case'tab':tab=arg;break;case'add-point':{const p=pointTemplate();r.points.push(p);currentPoint=p.id;persist();screen='point';break}case'edit-point':currentPoint=arg;screen='point';break;case'delete-point':if(confirm('Удалить эту точку из локального черновика?')){r.points=r.points.filter(p=>p.id!==arg);persist()}break;case'point-up':move(r.points,r.points.findIndex(p=>p.id===arg),-1);persist();break;case'point-down':move(r.points,r.points.findIndex(p=>p.id===arg),1);persist();break;case'add-cast':r.cast.push({name:'',text:'',voiceActor:'',avatar:'',photo:'',caption:''});persist();break;case'cast-up':move(r.cast,+arg,-1);persist();break;case'cast-down':move(r.cast,+arg,1);persist();break;case'cast-delete':if(confirm('Удалить персонажа?')){r.cast.splice(+arg,1);persist()}break;case'add-photo':point().photos.push({fileName:'',caption:'',credit:''});persist();break;case'photo-up':if(pendingPhotoUploads.size){notice('Дождитесь окончания загрузки.');return;}move(point().photos,+arg,-1);persist();break;case'photo-down':if(pendingPhotoUploads.size){notice('Дождитесь окончания загрузки.');return;}move(point().photos,+arg,1);persist();break;case'photo-delete':void deletePointPhoto(+arg);return;case'delete-audio':void deleteAudio(arg);return;case'download-geojson':downloadWalkGeoJson();return;case'remove-geojson':if(r?.walkGeoJson&&confirm('Убрать пешеходную линию из черновика маршрута? Данные в опубликованной версии останутся до следующей публикации.')){r.walkGeoJson=null;r.walkGeoJsonName='';persist();notice('Линия удалена локально. Сохраните черновик.');}break;case'save':void saveDraftToCloud();return;case'publish':void publishRouteToCloud();return;case'export-legacy':{const blob=new Blob([JSON.stringify({schemaVersion:2,exportedAt:new Date().toISOString(),routes:legacyRoutes,events},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='museum-cms-legacy-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return}case'export':{const blob=new Blob([JSON.stringify({schemaVersion:2,exportedAt:new Date().toISOString(),routes:routes.filter(r=>!pendingRouteIds.has(r.id)),events},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='museum-cms-data.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return}default:return}render()});
+case'save-event':{const v=event();if(!v)return;const missing=[['Название',v.title],['Дата',v.date],['Время',v.time],['Площадка',v.venue],['Краткое описание',v.description]].filter(x=>!String(x[1]||'').trim());if(missing.length){notice('Заполните: '+missing.map(x=>x[0]).join(', '));return}if(v.url&& !/^https?:\/\/[^\s]+$/i.test(v.url)){notice('Ссылка должна начинаться с https:// или http://');return}persistEvents();notice('Событие сохранено в этом браузере');return} case'new-route':{if (!leavePendingRoute()) return;const v=routeTemplate();routes.push(v);pendingRouteIds.add(v.id);currentRoute=v.id;screen='route';tab='main';notice('Новый маршрут временный: появится в списке только после успешного сохранения в YDB.');break}case'edit-route':notice('Открывайте маршрут из списка YDB.');return;case'delete-route':if(confirm('Удалить локальный черновик маршрута со всеми точками?')){routes=routes.filter(v=>v.id!==arg);pendingRouteIds.delete(arg);persist()}break;case'back-route':if(pendingPhotoUploads.size){notice('Дождитесь окончания загрузки.');return;}screen='route';tab='points';break;case'preview':if(pendingPhotoUploads.size){notice('Дождитесь окончания загрузки.');return;}previewReturnScreen=screen;previewPointId=currentPoint;screen='preview';break;case'preview-back':screen=previewReturnScreen;break;case'preview-point':previewPointId=arg;break;case'tab':tab=arg;break;case'add-point':{const p=pointTemplate();r.points.push(p);currentPoint=p.id;persist();screen='point';break}case'edit-point':currentPoint=arg;screen='point';break;case'delete-point':if(confirm('Удалить эту точку из локального черновика?')){r.points=r.points.filter(p=>p.id!==arg);persist()}break;case'point-up':move(r.points,r.points.findIndex(p=>p.id===arg),-1);persist();break;case'point-down':move(r.points,r.points.findIndex(p=>p.id===arg),1);persist();break;case'add-cast':r.cast.push({name:'',text:'',voiceActor:'',avatar:'',photo:'',caption:''});persist();break;case'cast-up':move(r.cast,+arg,-1);persist();break;case'cast-down':move(r.cast,+arg,1);persist();break;case'cast-delete':if(confirm('Удалить персонажа?')){r.cast.splice(+arg,1);persist()}break;case'add-photo':point().photos.push({fileName:'',caption:'',credit:''});persist();break;case'photo-up':if(pendingPhotoUploads.size){notice('Дождитесь окончания загрузки.');return;}move(point().photos,+arg,-1);persist();break;case'photo-down':if(pendingPhotoUploads.size){notice('Дождитесь окончания загрузки.');return;}move(point().photos,+arg,1);persist();break;case'photo-delete':void deletePointPhoto(+arg);return;case'delete-audio':void deleteAudio(arg);return;case'anchor-project':case'anchor-manual':case'anchor-keep':{
+ const p=r?.points.find(p=>p.id===arg);if(!p)return;
+ if(action==='anchor-keep'){const actual=walkPosition(p);if(!actual||!walkPosition(p.walkAnchor))return;p.walkAnchor.reference={latitude:actual[1],longitude:actual[0]};p.walkAnchor.accepted=true;persist();}
+ else{let position=walkPosition(p),source='projection';
+ if(action==='anchor-manual'){source='manual';const a=walkPosition(p.walkAnchor)||position;const raw=prompt('Введите координаты опорной точки (широта, долгота). CMS привяжет её к ближайшему участку линии.',a?a[1]+', '+a[0]:'');if(raw===null)return;position=walkPosition(parseCoordinates(raw));if(!position){notice('Некорректные координаты.');return;}}
+ if(!applyWalkAnchor(r,p,position,source))return;}
+ break;}
+case'anchor-walk':screen='route';tab='walk';break;
+case'anchor-open':currentPoint=arg;screen='point';break;
+case'anchor-seed':{const count=seedWalkAnchors(r);persist();notice('Создано опорных точек: '+count);break;}
+case'walk-choose-file':document.getElementById('walk-geo-file')?.click();return;
+case'walk-map-retry':
+ if(editorMapConfig.state==='error'||editorMapConfig.state==='disabled')resetEditorMapConfig();
+ editorMapDragging=false;editorMapForceScheme=false;break;
+case'walk-toggle-objects':if(r)toggleWalkObjects(r);return;
+case'walk-map-view':editorMapForceScheme=!editorMapForceScheme;editorMapDragging=false;break;
+case'walk-map-edit':editorMapDragging=!editorMapDragging;break;
+case'anchor-sort':{
+ if(!confirm('Упорядочить остановки по линии?'))return;
+ const ctx=walkContext(r);if(!ctx)return;
+ r.points.sort((a,b)=>(nearestWalkPosition(walkPosition(a.walkAnchor),ctx.segments)?.along??Infinity)-(nearestWalkPosition(walkPosition(b.walkAnchor),ctx.segments)?.along??Infinity));persist();break;}
+case'anchor-add-all':{
+ const candidates=walkCandidates(r).filter(m=>!m.possible&&!r.points.some(p=>normalizedTitle(p.name)===normalizedTitle(m.name)));
+ const far=candidates.filter(m=>m.projection.distance>WALK_POINT_MAX_DISTANCE_M);
+ if(far.length&&!confirm('У '+far.length+' остановок расстояние до линии больше 60 м. Добавить их с предупреждением для проверки?'))return;
+ try{const n=addWalkCandidates(r,candidates);persist();notice('Добавлено остановок: '+n+'. Проверьте порядок и карточки.');}catch(error){notice(error.message);return;}break;}
+case'anchor-add-marker':{
+ const m=walkCandidates(r).find(m=>m.index===Number(arg));if(!m||m.possible)return;
+ if(m.projection.distance>WALK_POINT_MAX_DISTANCE_M&&!confirm('Маркер далеко от линии. Добавить остановку с предупреждением?'))return;
+ try{if(!addWalkCandidates(r,[m])){notice('Возможно, эта остановка уже добавлена.');return;}const p=r.points.find(p=>p.walkAnchor?.markerKey===m.key);currentPoint=p.id;screen='point';persist();}catch(error){notice(error.message);return;}break;}
+case'download-geojson':downloadWalkGeoJson();return;case'remove-geojson':if(r?.walkGeoJson&&confirm('Убрать пешеходную линию из черновика маршрута? Данные в опубликованной версии останутся до следующей публикации.')){r.walkGeoJson=null;r.walkGeoJsonName='';r.points.forEach(p=>delete p.walkAnchor);persist();notice('Линия удалена локально. Сохраните черновик.');}break;case'save':void saveDraftToCloud();return;case'publish':void publishRouteToCloud();return;case'export-legacy':{const blob=new Blob([JSON.stringify({schemaVersion:2,exportedAt:new Date().toISOString(),routes:legacyRoutes,events},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='museum-cms-legacy-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return}case'export':{const blob=new Blob([JSON.stringify({schemaVersion:2,exportedAt:new Date().toISOString(),routes:routes.filter(r=>!pendingRouteIds.has(r.id)),events},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='museum-cms-data.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return}default:return}render()});
 document.addEventListener('submit',async e=>{
   if(e.target.id!=='login-form')return;
   e.preventDefault();
@@ -1064,7 +1440,7 @@ document.addEventListener('submit',async e=>{
   try{
     const response=await authRequest('/v1/admin/login',{method:'POST',body:JSON.stringify({username,password})});
     if(response.authenticated!==true || !/^[a-f0-9]{64}$/i.test(response.token||''))throw new Error('Сервер не подтвердил авторизацию.');
-    sessionToken=response.token;sessionStorage.setItem(SESSION_KEY,sessionToken);
+    resetEditorMapConfig();sessionToken=response.token;sessionStorage.setItem(SESSION_KEY,sessionToken);
     authState='authenticated';screen='home';
   }catch(err){authState='unauthenticated';authError=err.message||'Ошибка входа';}
   render();
