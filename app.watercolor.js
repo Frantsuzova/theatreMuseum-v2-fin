@@ -40,31 +40,13 @@ const routes=[
    {id:2,name:'Музей-квартира Н. А. Римского-Корсакова',address:'Загородный проспект, 28',coord:[59.924734,30.340715]}
  ]}
 ];
-// Локальный пилот карты (включается только параметром ?mapPilot=1).
-// Данные из пользовательского GeoJSON, проекция опор совпадает с CMS v24.
-// Это тестовые данные, не опубликованный маршрут из YDB.
-const mapPilot=new URLSearchParams(location.search).get('mapPilot')==='1';
-const demoPassed=mapPilot&&new URLSearchParams(location.search).get('demoPassed')==='1';
-if(mapPilot){
- const sample={"lines":[[[59.924606114444046,30.340951636796653],[59.92511237013029,30.339986041551292],[59.92614640021515,30.342432216172856],[59.92508718583982,30.344897986827235],[59.92389694016059,30.347887575648016],[59.92297309744594,30.350167904689968],[59.92336088762054,30.350403939083336],[59.92444883017408,30.35100475390267],[59.92478274595737,30.349137936428292],[59.92582755743351,30.349695835903393],[59.926029076781134,30.349793506239337],[59.92624718913741,30.34750289974059],[59.92779816891051,30.347717476461774],[59.92899366612146,30.347848472882006],[59.930045943269505,30.347869930554086],[59.930670580445216,30.344994602490104],[59.93127368105952,30.342621309475124],[59.932232135597694,30.34337232799933],[59.933115181467734,30.343887312130192],[59.93328748035062,30.342449648098203],[59.93380114765737,30.338096072032513],[59.931130455552335,30.336658408000524]]],"points":[{"id":1,"name":"Санкт-Петербургский государственный музей театрального и музыкального искусства, Музей-квартира Н. А. Римского-Корсакова","address":"Загородный просп., 28Б, Санкт-Петербург","coord":[59.924567,30.340964],"walkCoord":[59.924606114444046,30.340951636796653]},{"id":3,"name":"Доходный дом Алферьевых-Завойко","address":"ул. Марата, 52, Санкт-Петербург","coord":[59.923247,30.350771],"walkCoord":[59.923308157427336,30.350371844048496]},{"id":4,"name":"Ямские бани","address":"ул. Достоевского, 9, Санкт-Петербург","coord":[59.925814,30.349602],"walkCoord":[59.92580314121182,30.349682798338655]},{"id":5,"name":"Доходный дом М.С. Викторовой","address":"Колокольная ул., 2/18, Санкт-Петербург","coord":[59.929087,30.348553],"walkCoord":[59.92909060499907,30.347850449626108]},{"id":6,"name":"Библиотека им. В. В. Маяковского","address":"наб. реки Фонтанки, 44, Санкт-Петербург","coord":[59.932201,30.343447],"walkCoord":[59.93221791713755,30.34336118680637]},{"id":2,"name":"Санкт-Петербургский государственный музей театрального и музыкального искусства","address":"ул. Зодчего Росси, 2, Санкт-Петербург","coord":[59.931116,30.336649],"walkCoord":[59.931130455552335,30.336658408000524]}]};
- const first=routes.find(r=>r.id===1);
- first.walkLines=sample.lines;
- first.points=sample.points;
-}
-function routeStopCoord(p){return p.walkCoord||p.coord;}
-function mapMarkerStatus(r,p){return demoPassed&&r.id===1&&[1,3].includes(p.id)?'passed':statusForPoint(r.id,p.id);}
-function mapShortAddress(address){return String(address||'').replace(/,\s*Санкт-Петербург\s*$/i,'');}
-
-function selectedObjectDistance(p){
- if(!p.walkCoord||!p.coord)return null;
- const meters=haversine(p.walkCoord,p.coord);
- return meters>10&&meters<500?Math.round(meters):null;
-}
 const landmarks=[
  {title:'Думская башня',coord:[59.934684,30.329620],img:'./assets/dumskaya.svg'},
  {title:'Собор Владимирской иконы Божией Матери',coord:[59.928181,30.348258],img:'./assets/vladimir.svg'},
  {title:'Аничков мост',coord:[59.933203,30.343375],img:'./assets/anichkov.svg'}
 ];
+const mapPilot=new URLSearchParams(location.search).get('mapPilot')==='1';
+const demoPassed=mapPilot&&new URLSearchParams(location.search).get('demoPassed')==='1';
 const PROGRESS_STORAGE_KEY=mapPilot?'gm_progress_map_pilot_v1':'gm_progress_v2';
 function readProgressState(){
   try{
@@ -88,9 +70,6 @@ const persistedProgress=readProgressState();
 let selectedRoute=Number(persistedProgress.selectedRoute||1);
 let selectedPoints={1:1,2:1,3:1,4:1,...(persistedProgress.selectedPoints||{})};
 let passed=new Set(persistedProgress.passed||[]);
-// TODO before final PWA release: remove these two demonstration completed stops.
-passed.add('2:1');
-passed.add('2:2');
 let viewed=new Set(persistedProgress.viewed||[]);
 const HOME_RETURN_KEY=mapPilot?'gm_home_return_map_pilot_v1':'gm_home_return_v1';
 let homeReturnState=null;
@@ -100,7 +79,8 @@ const routesWithPublishedPoints=new Map();
 const routeMap=window.createYandexRouteMap?.({
  container:$('ymap'), context:$('mapContext'), sheet:pointSheet, feedback:$('mapFeedback'),
  dataCredit:$('mapDataCredit'), onPointSelect:selectPoint, onRoutePoints:applyPublishedPoints,
- loadRouteData:window.loadMuseumMapRoute,
+ loadRouteData:window.loadMuseumMapRoute, loadMapConfig:window.loadMuseumMapConfig,
+ onObjectFocus:()=>closeSheet(false),
 });
 const drawerBottomHint=document.querySelector('.drawer-bottom-hint');
 const pointGalleryOverlay=$('pointGalleryOverlay'), pointStoryOverlay=$('pointStoryOverlay');
@@ -170,7 +150,6 @@ function statusForPoint(routeId,pointId){const key=pointKey(routeId,pointId);if(
 function labelForPoint(routeId,pointId){const st=statusForPoint(routeId,pointId);return st==='passed'?'пройдена':st==='viewed'?'просмотрена':'впереди'}
 function exploredCount(){const r=route();return r.points.filter(p=>viewed.has(pointKey(r.id,p.id))||passed.has(pointKey(r.id,p.id))).length}
 function show(name,source='intro'){
- hideMapStopHint();
  document.body.classList.toggle('walk-wide',name==='yandex');
  if(name==='intro')requestAnimationFrame(fitCurtainLogo);
  if(name==='routes'){routeListOrigin=source;routeChoiceExpanded=false;}
@@ -214,7 +193,7 @@ function updateRouteUI(){
  routesScreen?.style.setProperty('--active-route-color',r.color);
  routeDetailModal?.style.setProperty('--active-route-color',r.color);pointSheet?.style.setProperty('--active-route-color',r.color);
  routeTitle.textContent=r.title; routeText.textContent=r.blurb;
- pointCounter.textContent=`Точка ${String(r.points.indexOf(p)+1).padStart(2,'0')} из ${String(r.points.length).padStart(2,'0')}`; mapPointTitle.textContent=p.name; if(p.name==='Гостиница «Европа» / Большой зал Филармонии')mapPointTitle.innerHTML='Гостиница «Европа»<br>Большой зал Филармонии'; const now=$('mapPointNow');if(now){now.textContent=p.currentName?`Сегодня: ${p.currentName}`:'';now.hidden=!p.currentName;} const contextRoute=$('contextRoute'),contextAddress=$('contextAddress');if(contextRoute){$('mapContext')?.style.setProperty('--active-route-color',r.color);contextRoute.textContent=String(r.id).padStart(2,'0');contextRoute.style.color=r.color;}if(contextAddress)contextAddress.textContent=mapShortAddress(p.address); mapPointTitle.removeAttribute('data-title-size'); if(mapPointAddress)mapPointAddress.textContent=p.address; mapPointText.textContent=p.summary||pointLorem;
+ pointCounter.textContent=`Точка ${String(r.points.indexOf(p)+1).padStart(2,'0')} из ${String(r.points.length).padStart(2,'0')}`; mapPointTitle.textContent=p.name; if(p.name==='Гостиница «Европа» / Большой зал Филармонии')mapPointTitle.innerHTML='Гостиница «Европа»<br>Большой зал Филармонии'; const now=$('mapPointNow');if(now){now.textContent=p.currentName?`Сегодня: ${p.currentName}`:'';now.hidden=!p.currentName;} const contextRoute=$('contextRoute'),contextAddress=$('contextAddress');if(contextRoute){$('mapContext')?.style.setProperty('--active-route-color',r.color);contextRoute.textContent=String(r.id).padStart(2,'0');contextRoute.style.color=r.color;}if(contextAddress)contextAddress.textContent=String(p.address||'').replace(/,\s*Санкт-Петербург\s*$/i,''); mapPointTitle.removeAttribute('data-title-size'); if(mapPointAddress)mapPointAddress.textContent=p.address; mapPointText.textContent=p.summary||pointLorem;
  if(peekRouteText)peekRouteText.textContent=`#${String(r.id).padStart(2,'0')}`; peekPointNum.textContent=String(r.points.indexOf(p)+1).padStart(2,'0'); peekPointPin.className=`peek-pin route-${r.colorClass}`;
  const audioActLabel=$('audioActLabel');if(audioActLabel)audioActLabel.textContent=`Акт ${r.points.indexOf(p)+1}`;
  if(audio){
@@ -284,7 +263,7 @@ function updateStepEstimate(){
  const r=route();
  let distance=0;
  for(let i=1;i<r.points.length;i++){
-   if(passed.has(pointKey(r.id,r.points[i-1].id))&&passed.has(pointKey(r.id,r.points[i].id)))distance+=haversine(routeStopCoord(r.points[i-1]),routeStopCoord(r.points[i]))*1.25;
+   if(passed.has(pointKey(r.id,r.points[i-1].id))&&passed.has(pointKey(r.id,r.points[i].id)))distance+=haversine(r.points[i-1].coord,r.points[i].coord)*1.25;
  }
  const steps=Math.round(distance/.75),formatter=new Intl.NumberFormat('ru-RU');
  if($('estimatedSteps'))$('estimatedSteps').textContent=`${formatter.format(steps)} шагов`;
@@ -755,7 +734,7 @@ function renderPointStory(){
 function updateMapMarkers(){
  if(!routeMap)return;
  const r=route();
- routeMap.setSelection(point().id,new Map(r.points.map(p=>[p.id,statusForPoint(r.id,p.id)])));
+ routeMap.setSelection(point().id,new Map(r.points.map(p=>[p.id,demoPassed&&r.id===1&&['1','3'].includes(String(p.id))?'passed':statusForPoint(r.id,p.id)])));
 }
 function haversine(a,b){
  const toRad=v=>v*Math.PI/180;
@@ -785,7 +764,7 @@ async function startGeoWatch(){
   if(geoPendingSuccess){geoPendingSuccess(position);geoPendingSuccess=null;geoPendingError=null;}
   if($('yandexScreen')?.hidden)return;
   const coords=[position.coords.latitude,position.coords.longitude],r=route();let changed=false;
-  for(const p of r.points){if(haversine(coords,routeStopCoord(p))<=220&&!passed.has(pointKey(r.id,p.id))){passed.add(pointKey(r.id,p.id));changed=true;}}
+  for(const p of r.points){if(haversine(coords,p.walkCoord||p.coord)<=220&&!passed.has(pointKey(r.id,p.id))){passed.add(pointKey(r.id,p.id));changed=true;}}
   if(changed){saveState();renderDrawerList();updateMapMarkers();}
  },error=>{if(error.code===1)rememberGeoChoice('denied');if(geoPendingError)geoPendingError(error);geoPendingSuccess=null;geoPendingError=null;}, {enableHighAccuracy:true,maximumAge:30000,timeout:12000});
 }
@@ -804,7 +783,7 @@ function locateUser(){
  sharedLocation(pos=>{
    const coords=[pos.coords.latitude,pos.coords.longitude];
    routeMap.showUserPosition(coords);
-   const r=route();r.points.forEach(p=>{if(haversine(coords,p.coord)<=220)markPassed(r.id,p.id)});
+   const r=route();r.points.forEach(p=>{if(haversine(coords,p.walkCoord||p.coord)<=220)markPassed(r.id,p.id)});
    geoAction.classList.remove('active');
    updateRouteUI();
  },()=>{geoAction.classList.remove('active');geoAction.classList.add('error');setTimeout(()=>geoAction.classList.remove('error'),1200)},{enableHighAccuracy:true,timeout:8000,maximumAge:60000})
