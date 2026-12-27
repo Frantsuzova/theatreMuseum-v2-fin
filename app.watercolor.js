@@ -40,17 +40,38 @@ const routes=[
    {id:2,name:'Музей-квартира Н. А. Римского-Корсакова',address:'Загородный проспект, 28',coord:[59.924734,30.340715]}
  ]}
 ];
+// Локальный пилот карты (включается только параметром ?mapPilot=1).
+// Данные из пользовательского GeoJSON, проекция опор совпадает с CMS v24.
+// Это тестовые данные, не опубликованный маршрут из YDB.
+const mapPilot=new URLSearchParams(location.search).get('mapPilot')==='1';
+const demoPassed=mapPilot&&new URLSearchParams(location.search).get('demoPassed')==='1';
+if(mapPilot){
+ const sample={"lines":[[[59.924606114444046,30.340951636796653],[59.92511237013029,30.339986041551292],[59.92614640021515,30.342432216172856],[59.92508718583982,30.344897986827235],[59.92389694016059,30.347887575648016],[59.92297309744594,30.350167904689968],[59.92336088762054,30.350403939083336],[59.92444883017408,30.35100475390267],[59.92478274595737,30.349137936428292],[59.92582755743351,30.349695835903393],[59.926029076781134,30.349793506239337],[59.92624718913741,30.34750289974059],[59.92779816891051,30.347717476461774],[59.92899366612146,30.347848472882006],[59.930045943269505,30.347869930554086],[59.930670580445216,30.344994602490104],[59.93127368105952,30.342621309475124],[59.932232135597694,30.34337232799933],[59.933115181467734,30.343887312130192],[59.93328748035062,30.342449648098203],[59.93380114765737,30.338096072032513],[59.931130455552335,30.336658408000524]]],"points":[{"id":1,"name":"Санкт-Петербургский государственный музей театрального и музыкального искусства, Музей-квартира Н. А. Римского-Корсакова","address":"Загородный просп., 28Б, Санкт-Петербург","coord":[59.924567,30.340964],"walkCoord":[59.924606114444046,30.340951636796653]},{"id":3,"name":"Доходный дом Алферьевых-Завойко","address":"ул. Марата, 52, Санкт-Петербург","coord":[59.923247,30.350771],"walkCoord":[59.923308157427336,30.350371844048496]},{"id":4,"name":"Ямские бани","address":"ул. Достоевского, 9, Санкт-Петербург","coord":[59.925814,30.349602],"walkCoord":[59.92580314121182,30.349682798338655]},{"id":5,"name":"Доходный дом М.С. Викторовой","address":"Колокольная ул., 2/18, Санкт-Петербург","coord":[59.929087,30.348553],"walkCoord":[59.92909060499907,30.347850449626108]},{"id":6,"name":"Библиотека им. В. В. Маяковского","address":"наб. реки Фонтанки, 44, Санкт-Петербург","coord":[59.932201,30.343447],"walkCoord":[59.93221791713755,30.34336118680637]},{"id":2,"name":"Санкт-Петербургский государственный музей театрального и музыкального искусства","address":"ул. Зодчего Росси, 2, Санкт-Петербург","coord":[59.931116,30.336649],"walkCoord":[59.931130455552335,30.336658408000524]}]};
+ const first=routes.find(r=>r.id===1);
+ first.walkLines=sample.lines;
+ first.points=sample.points;
+}
+function routeStopCoord(p){return p.walkCoord||p.coord;}
+function mapMarkerStatus(r,p){return demoPassed&&r.id===1&&[1,3].includes(p.id)?'passed':statusForPoint(r.id,p.id);}
+function mapShortAddress(address){return String(address||'').replace(/,\s*Санкт-Петербург\s*$/i,'');}
+
+function selectedObjectDistance(p){
+ if(!p.walkCoord||!p.coord)return null;
+ const meters=haversine(p.walkCoord,p.coord);
+ return meters>10&&meters<500?Math.round(meters):null;
+}
 const landmarks=[
  {title:'Думская башня',coord:[59.934684,30.329620],img:'./assets/dumskaya.svg'},
  {title:'Собор Владимирской иконы Божией Матери',coord:[59.928181,30.348258],img:'./assets/vladimir.svg'},
  {title:'Аничков мост',coord:[59.933203,30.343375],img:'./assets/anichkov.svg'}
 ];
-const PROGRESS_STORAGE_KEY='gm_progress_v2';
+const PROGRESS_STORAGE_KEY=mapPilot?'gm_progress_map_pilot_v1':'gm_progress_v2';
 function readProgressState(){
   try{
     const saved=JSON.parse(localStorage.getItem(PROGRESS_STORAGE_KEY)||'null');
     if(saved && saved.version===2) return saved;
   }catch(error){}
+  if(mapPilot)return {version:2,selectedRoute:1,selectedPoints:{1:1,2:1,3:1,4:1},passed:[],viewed:[],updatedAt:Date.now()};
   const legacyVisited=JSON.parse(sessionStorage.getItem('gm_visited_routes')||'[]');
   const legacyPassed=JSON.parse(sessionStorage.getItem('gm_passed_routes')||'[]');
   const legacyViewed=JSON.parse(sessionStorage.getItem('gm_viewed_routes')||'[]');
@@ -71,10 +92,10 @@ let passed=new Set(persistedProgress.passed||[]);
 passed.add('2:1');
 passed.add('2:2');
 let viewed=new Set(persistedProgress.viewed||[]);
-const HOME_RETURN_KEY='gm_home_return_v1';
+const HOME_RETURN_KEY=mapPilot?'gm_home_return_map_pilot_v1':'gm_home_return_v1';
 let homeReturnState=null;
 let routeChoiceExpanded=false,routeDetailOrigin='routes';
-let ymap=null, yandexReadyPromise=null, routeObjects=[], routeLine=null, userMark=null, mapSource='intro', routeListOrigin='intro', geoWatchId=null;
+let ymap=null, yandexReadyPromise=null, routeObjects=[], routeLine=null, selectedObjectMark=null, selectedObjectLink=null, userMark=null, mapSource='intro', routeListOrigin='intro', geoWatchId=null;
 const drawerBottomHint=document.querySelector('.drawer-bottom-hint');
 const pointGalleryOverlay=$('pointGalleryOverlay'), pointStoryOverlay=$('pointStoryOverlay');
 const pointGalleryBoard=$('pointGalleryBoard'), pointStoryScroll=$('pointStoryScroll');
@@ -93,6 +114,7 @@ viewed.add(pointKey(selectedRoute,point().id));
 function saveState(){
   const state={version:2,selectedRoute,selectedPoints,passed:[...passed],viewed:[...viewed],updatedAt:Date.now()};
   try{localStorage.setItem(PROGRESS_STORAGE_KEY,JSON.stringify(state));}catch(error){}
+  if(mapPilot)return;
   sessionStorage.setItem('gm_current_route',String(selectedRoute));
   sessionStorage.setItem('gm_passed_routes',JSON.stringify([...passed]));
   sessionStorage.setItem('gm_viewed_routes',JSON.stringify([...viewed]));
@@ -103,6 +125,7 @@ function statusForPoint(routeId,pointId){const key=pointKey(routeId,pointId);if(
 function labelForPoint(routeId,pointId){const st=statusForPoint(routeId,pointId);return st==='passed'?'пройдена':st==='viewed'?'просмотрена':'впереди'}
 function exploredCount(){const r=route();return r.points.filter(p=>viewed.has(pointKey(r.id,p.id))||passed.has(pointKey(r.id,p.id))).length}
 function show(name,source='intro'){
+ hideMapStopHint();
  document.body.classList.toggle('walk-wide',name==='yandex');
  if(name==='intro')requestAnimationFrame(fitCurtainLogo);
  if(name==='routes'){routeListOrigin=source;routeChoiceExpanded=false;}
@@ -141,7 +164,7 @@ function updateRouteUI(){
  routesScreen?.style.setProperty('--active-route-color',r.color);
  routeDetailModal?.style.setProperty('--active-route-color',r.color);pointSheet?.style.setProperty('--active-route-color',r.color);
  routeTitle.textContent=r.title; routeText.textContent=r.blurb;
- pointCounter.textContent=`Точка ${String(r.points.indexOf(p)+1).padStart(2,'0')} из ${String(r.points.length).padStart(2,'0')}`; mapPointTitle.textContent=p.name; if(p.name==='Гостиница «Европа» / Большой зал Филармонии')mapPointTitle.innerHTML='Гостиница «Европа»<br>Большой зал Филармонии'; const now=$('mapPointNow');if(now){now.textContent=p.currentName?`Сегодня: ${p.currentName}`:'';now.hidden=!p.currentName;} const contextRoute=$('contextRoute'),contextAddress=$('contextAddress');if(contextRoute){$('mapContext')?.style.setProperty('--active-route-color',r.color);contextRoute.textContent=String(r.id).padStart(2,'0');contextRoute.style.color=r.color;}if(contextAddress)contextAddress.textContent=p.address; mapPointTitle.removeAttribute('data-title-size'); if(mapPointAddress)mapPointAddress.textContent=p.address; mapPointText.textContent=p.summary||pointLorem;
+ pointCounter.textContent=`Точка ${String(r.points.indexOf(p)+1).padStart(2,'0')} из ${String(r.points.length).padStart(2,'0')}`; mapPointTitle.textContent=p.name; if(p.name==='Гостиница «Европа» / Большой зал Филармонии')mapPointTitle.innerHTML='Гостиница «Европа»<br>Большой зал Филармонии'; const now=$('mapPointNow');if(now){now.textContent=p.currentName?`Сегодня: ${p.currentName}`:'';now.hidden=!p.currentName;} const contextRoute=$('contextRoute'),contextAddress=$('contextAddress');if(contextRoute){$('mapContext')?.style.setProperty('--active-route-color',r.color);contextRoute.textContent=String(r.id).padStart(2,'0');contextRoute.style.color=r.color;}if(contextAddress)contextAddress.textContent=mapShortAddress(p.address); mapPointTitle.removeAttribute('data-title-size'); if(mapPointAddress)mapPointAddress.textContent=p.address; mapPointText.textContent=p.summary||pointLorem;
  if(peekRouteText)peekRouteText.textContent=`#${String(r.id).padStart(2,'0')}`; peekPointNum.textContent=String(r.points.indexOf(p)+1).padStart(2,'0'); peekPointPin.className=`peek-pin route-${r.colorClass}`;
  const audioActLabel=$('audioActLabel');if(audioActLabel)audioActLabel.textContent=`Акт ${r.points.indexOf(p)+1}`;
  if(audio){const nextSrc=p.audio||'./assets/1.mp3';if(audio.getAttribute('src')!==nextSrc){audio.src=nextSrc;resetAudio();}}
@@ -176,21 +199,24 @@ function updatePointNavState(){
  ['nextRoute','peekNext'].forEach(id=>{const button=$(id);if(button)button.disabled=p===r.points.at(-1)});
  const counter=$('peekCounter');if(counter)counter.textContent=`Точка ${String(r.points.indexOf(p)+1).padStart(2,'0')} из ${String(r.points.length).padStart(2,'0')}`;
 }
-function openSheet(){$('sheetToggle').setAttribute('aria-label','Свернуть карточку');$('sheetToggle').setAttribute('aria-expanded','true');$('sheetToggle').querySelector('.sheet-toggle-caption').textContent='Свернуть';pointSheet.classList.remove('closed');yandexScreen.classList.add('sheet-open');yandexScreen.classList.remove('sheet-closed');resizeMapSoon(); focusActiveRouteForOpenSheet(); }
-function closeSheet(){$('sheetToggle').setAttribute('aria-label','Развернуть карточку');$('sheetToggle').setAttribute('aria-expanded','false');$('sheetToggle').querySelector('.sheet-toggle-caption').textContent='Развернуть';pointSheet.classList.add('closed');yandexScreen.classList.add('sheet-closed');yandexScreen.classList.remove('sheet-open');resizeMapSoon(); focusActiveRouteForClosedSheet(); }
+function openSheet(){$('sheetToggle').setAttribute('aria-label','Свернуть карточку');$('sheetToggle').setAttribute('aria-expanded','true');$('sheetToggle').querySelector('.sheet-toggle-caption').textContent='Свернуть';pointSheet.classList.remove('closed');yandexScreen.classList.add('sheet-open');yandexScreen.classList.remove('sheet-closed');updateSelectedObjectMarker();resizeMapSoon(); focusActiveRouteForOpenSheet(); }
+function closeSheet({skipFocus=false}={}){$('sheetToggle').setAttribute('aria-label','Развернуть карточку');$('sheetToggle').setAttribute('aria-expanded','false');$('sheetToggle').querySelector('.sheet-toggle-caption').textContent='Развернуть';pointSheet.classList.add('closed');yandexScreen.classList.add('sheet-closed');yandexScreen.classList.remove('sheet-open');updateSelectedObjectMarker();resizeMapSoon(); if(!skipFocus)focusActiveRouteForClosedSheet(); }
 function toggleSheet(){pointSheet.classList.contains('closed')?openSheet():closeSheet()}
+let mapFocusSequence=0;
 function focusActiveRouteForOpenSheet(){
  if(!ymap) return;
  const p=point();
- const target=[p.coord[0]-0.0082,p.coord[1]];
- setTimeout(()=>ymap.setCenter(target, ymap.getZoom(), {duration:260}), 40);
- setTimeout(()=>ymap.setCenter(target, ymap.getZoom(), {duration:180}), 320);
+ const coord=routeStopCoord(p);const target=[coord[0]-0.0082,coord[1]];
+ const seq=++mapFocusSequence;
+ setTimeout(()=>{if(seq===mapFocusSequence&&ymap)ymap.setCenter(target, ymap.getZoom(), {duration:260});},40);
+ setTimeout(()=>{if(seq===mapFocusSequence&&ymap)ymap.setCenter(target, ymap.getZoom(), {duration:180});},320);
 }
 function focusActiveRouteForClosedSheet(){
  if(!ymap) return;
  const p=point();
- const target=[p.coord[0]-0.0011,p.coord[1]];
- setTimeout(()=>ymap.setCenter(target, ymap.getZoom(), {duration:260}), 60);
+ const coord=routeStopCoord(p);const target=[coord[0]-0.0011,coord[1]];
+ const seq=++mapFocusSequence;
+ setTimeout(()=>{if(seq===mapFocusSequence&&ymap)ymap.setCenter(target, ymap.getZoom(), {duration:260});},60);
 }
 function renderDrawerList(){
  if(!drawerList)return;
@@ -210,7 +236,7 @@ function updateStepEstimate(){
  const r=route();
  let distance=0;
  for(let i=1;i<r.points.length;i++){
-   if(passed.has(pointKey(r.id,r.points[i-1].id))&&passed.has(pointKey(r.id,r.points[i].id)))distance+=haversine(r.points[i-1].coord,r.points[i].coord)*1.25;
+   if(passed.has(pointKey(r.id,r.points[i-1].id))&&passed.has(pointKey(r.id,r.points[i].id)))distance+=haversine(routeStopCoord(r.points[i-1]),routeStopCoord(r.points[i]))*1.25;
  }
  const steps=Math.round(distance/.75),formatter=new Intl.NumberFormat('ru-RU');
  if($('estimatedSteps'))$('estimatedSteps').textContent=`${formatter.format(steps)} шагов`;
@@ -678,10 +704,20 @@ function renderPointStory(){
  pointStoryScroll.scrollTo({top:0,behavior:"instant"});const firstImage=pointStoryScroll.querySelector('#infoGalleryMainImage');if(firstImage){const orient=()=>{const frame=firstImage.closest('.info-gallery-frame');frame?.classList.toggle('portrait',firstImage.naturalHeight>firstImage.naturalWidth);if(frame&&firstImage.naturalWidth)frame.style.setProperty('--photo-ratio',firstImage.naturalWidth/firstImage.naturalHeight);};firstImage.onload=orient;if(firstImage.complete)orient();}requestAnimationFrame(()=>{updatePointStoryHint();observeStorySections(pointStoryScroll);updateReadingPosition();normalizeArrowButtons(pointStoryScroll);});
 }
 
+async function pilotMapKey(){
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
+ try{
+  const response=await fetch('https://d5da4j7dsofk4f65fd87.fovt0b64.apigw.yandexcloud.net/v1/config',{cache:'no-store',signal:controller.signal});
+  if(!response.ok)throw Error('Map config unavailable');
+  const config=await response.json();
+  if(config.mapsEnabled!==true||typeof config.yandexMapsApiKey!=='string'||!config.yandexMapsApiKey.trim())throw Error('Map config missing');
+  return config.yandexMapsApiKey.trim();
+ }finally{clearTimeout(timer);}
+}
 function loadYandex(){
  if(window.ymaps) return Promise.resolve(window.ymaps);
  if(yandexReadyPromise) return yandexReadyPromise;
- yandexReadyPromise=new Promise((resolve,reject)=>{
+ yandexReadyPromise=(mapPilot?pilotMapKey():Promise.resolve(document.querySelector('meta[name="yandex-maps-api-key"]')?.content?.trim()||window.YANDEX_MAPS_API_KEY||'')).then(apiKey=>new Promise((resolve,reject)=>{
    const existing=document.querySelector('script[data-yandex-api="true"]');
    if(existing){
      existing.addEventListener('load',()=>window.ymaps?window.ymaps.ready(()=>resolve(window.ymaps)):reject(new Error('ymaps missing')));
@@ -689,14 +725,13 @@ function loadYandex(){
      return;
    }
    const s=document.createElement('script');
-   const apiKey=document.querySelector('meta[name="yandex-maps-api-key"]')?.content?.trim()||window.YANDEX_MAPS_API_KEY||'';
    s.src=`https://api-maps.yandex.ru/2.1/?lang=ru_RU${apiKey?`&apikey=${encodeURIComponent(apiKey)}`:''}`;
    s.async=true;
    s.dataset.yandexApi='true';
    s.onload=()=>window.ymaps?window.ymaps.ready(()=>resolve(window.ymaps)):reject(new Error('ymaps missing'));
    s.onerror=reject;
    document.head.appendChild(s);
- }).catch(error=>{
+ })).catch(error=>{
   yandexReadyPromise=null;
   document.querySelector('script[data-yandex-api="true"]')?.remove();
   throw error;
@@ -723,7 +758,7 @@ function initYandexMap(){
      return;
    }
    let savedMapView=null;
-  try{savedMapView=JSON.parse(localStorage.getItem('gm_map_view_v1')||'null');}catch(error){}
+  try{savedMapView=JSON.parse(localStorage.getItem(mapPilot?'gm_map_view_pilot_v1':'gm_map_view_v1')||'null');}catch(error){}
   const initialCenter=Array.isArray(savedMapView?.center)?savedMapView.center:[59.931,30.3405];
   const initialZoom=Number(savedMapView?.zoom)||14;
   ymap=new ymaps.Map(el,{center:initialCenter,zoom:initialZoom,controls:['zoomControl']},{suppressMapOpenBlock:true,yandexMapDisablePoiInteractivity:true});
@@ -731,10 +766,11 @@ function initYandexMap(){
   ymap.events.add('boundschange',()=>{
     window.clearTimeout(saveMapTimer);
     saveMapTimer=window.setTimeout(()=>{
-      try{localStorage.setItem('gm_map_view_v1',JSON.stringify({center:ymap.getCenter(),zoom:ymap.getZoom(),updatedAt:Date.now()}));}catch(error){}
+      try{localStorage.setItem(mapPilot?'gm_map_view_pilot_v1':'gm_map_view_v1',JSON.stringify({center:ymap.getCenter(),zoom:ymap.getZoom(),updatedAt:Date.now()}));}catch(error){}
     },400);
   });
    ymap.controls.get('zoomControl').options.set({size:'small',position:{left:12,top:112}});
+   installMapStopHints();
    rebuildRouteObjects();
    // Auxiliary landmarks are intentionally omitted: only the selected route stays on the map.
    if(!savedMapView) fitSelectedRouteBounds();
@@ -752,14 +788,14 @@ function initYandexMap(){
     }
     loader.classList.remove('hidden');
    }
-   console.error('Yandex Maps failed:',err);
+   console.error('Yandex Maps failed');
  });
 }
 function createRouteLayout(p,index,r){
- const st=statusForPoint(r.id,p.id);
+ const st=mapMarkerStatus(r,p);
  const color=r.color;
  const activeClass = point().id===p.id ? 'active' : '';
- return ymaps.templateLayoutFactory.createClass(`<div class="route-pin-layout ${r.colorClass} ${st} ${activeClass}" style="--route-color:${color};opacity:1;filter:none;" data-point="${p.id}"><span class="pulse-ring ring-a"></span><span class="pulse-ring ring-b"></span><div class="pin-badge" style="background:${color};color:${color};opacity:1;filter:none;"><span class="num">${String(index+1).padStart(2,'0')}</span></div></div>`);
+ return ymaps.templateLayoutFactory.createClass(`<div class="route-pin-layout ${r.colorClass} ${st} ${activeClass}" style="--route-color:${color};opacity:1;filter:none;" data-point="${p.id}"><span class="pulse-ring ring-a"></span><span class="pulse-ring ring-b"></span><div class="pin-badge" style="background:${color};color:${color};opacity:1;filter:none;"><span class="num">${String(index+1).padStart(2,'0')}</span></div>${st==='passed'?'<span class="route-complete-check" aria-hidden="true">✓</span>':''}</div>`);
 }
 function createLandmarkLayout(l){return ymaps.templateLayoutFactory.createClass(`<div class="landmark-layout"><img src="${l.img}" alt=""></div>`)}
 
@@ -769,22 +805,35 @@ function setRouteStatus(message=''){
  const error=Boolean(message)&&!message.startsWith('Строим');
  status.textContent=error?message:'';status.hidden=!error;status.classList.toggle('error',error);
 }
+function makeQuietRouteLine(lines,color){
+ const layer=new ymaps.GeoObjectCollection();
+ // Draw the warm outline below the wine-red dashed line to separate it from street labels.
+ for(const line of lines)layer.add(new ymaps.Polyline(line,{},{strokeColor:'#f8eddd',strokeWidth:8,strokeOpacity:.80,openHintOnHover:false,openBalloonOnClick:false}));
+ for(const line of lines)layer.add(new ymaps.Polyline(line,{},{strokeColor:color,strokeWidth:4,strokeOpacity:.88,strokeStyle:'shortdash',openHintOnHover:false,openBalloonOnClick:false}));
+ return layer;
+}
 function createConditionalRouteLine(r){
- return new ymaps.Polyline(r.points.map(p=>p.coord),{hintContent:`${r.name} · условная схема`},{strokeColor:r.color,strokeWidth:3,strokeOpacity:.48,strokeStyle:'shortdash'});
+ return makeQuietRouteLine([r.points.map(routeStopCoord)],r.color);
 }
 function rebuildRouteObjects(){
  if(!ymap||!window.ymaps)return;
+ ++mapFocusSequence;
  routeObjects.forEach(obj=>ymap.geoObjects.remove(obj));routeObjects=[];
  if(routeLine)ymap.geoObjects.remove(routeLine);
+ clearSelectedObjectMarker();
+ hideMapStopHint();
  const r=route();
  setRouteStatus('Строим пешеходный маршрут…');
- if(ymaps.multiRouter?.MultiRoute){
-   const pedestrianRoute=new ymaps.multiRouter.MultiRoute({referencePoints:r.points.map(p=>p.coord),params:{routingMode:'pedestrian',results:1}}, {
+ if(r.walkLines?.length){
+   routeLine=makeQuietRouteLine(r.walkLines,r.color);
+   setRouteStatus('');
+ }else if(ymaps.multiRouter?.MultiRoute){
+   const pedestrianRoute=new ymaps.multiRouter.MultiRoute({referencePoints:r.points.map(routeStopCoord),params:{routingMode:'pedestrian',results:1}}, {
      boundsAutoApply:false,wayPointVisible:false,viaPointVisible:false,pinVisible:false,
      routeStrokeColor:r.color,routeStrokeOpacity:.15,routeStrokeWidth:3,routeStrokeStyle:'shortdash',
-     routeActiveStrokeColor:r.color,routeActiveStrokeOpacity:.95,routeActiveStrokeWidth:5,routeActiveStrokeStyle:'shortdash',
+     routeActiveStrokeColor:r.color,routeActiveStrokeOpacity:.88,routeActiveStrokeWidth:4,routeActiveStrokeStyle:'shortdash',
      routePedestrianSegmentStrokeColor:r.color,routePedestrianSegmentStrokeStyle:'shortdash',
-     routeActivePedestrianSegmentStrokeColor:r.color,routeActivePedestrianSegmentStrokeWidth:5,routeActivePedestrianSegmentStrokeStyle:'shortdash',
+     routeActivePedestrianSegmentStrokeColor:r.color,routeActivePedestrianSegmentStrokeWidth:4,routeActivePedestrianSegmentStrokeStyle:'shortdash',
      routeMarkerVisible:false,routeActiveMarkerVisible:false
    });
    routeLine=pedestrianRoute;
@@ -802,21 +851,108 @@ function rebuildRouteObjects(){
  }
  if(routeLine)ymap.geoObjects.add(routeLine);
  routeObjects=r.points.map((p,index)=>{
-   const pm=new ymaps.Placemark(p.coord,{hintContent:`${p.name} — ${p.address}`},{iconLayout:createRouteLayout(p,index,r),iconShape:{type:'Rectangle',coordinates:[[-24,-58],[24,0]]},zIndex:120});
+   const pm=new ymaps.Placemark(routeStopCoord(p),{},{openHintOnHover:false,openBalloonOnClick:false,iconLayout:createRouteLayout(p,index,r),iconShape:{type:'Rectangle',coordinates:[[-24,-58],[24,0]]},zIndex:120});
    pm.pointId=p.id;
-   pm.events.add('click',()=>selectPoint(p.id,{fromMap:true}));
+   pm.events.add('mouseenter',evt=>showSdkStopHint(r,p,evt));
+   pm.events.add('mouseleave',hideMapStopHint);
+   pm.events.add('click',()=>{hideMapStopHint();selectPoint(p.id,{fromMap:true});});
    ymap.geoObjects.add(pm);return pm;
  });
+ updateSelectedObjectMarker();
  fitSelectedRouteBounds();
 }
 function fitSelectedRouteBounds(){
- if(!ymap)return;const coords=route().points.map(p=>p.coord);if(!coords.length)return;
+ if(!ymap)return;const r=route(),coords=[...r.points.map(routeStopCoord),...(r.walkLines||[]).flat()];if(!coords.length)return;
  if(coords.length===1){ymap.setCenter(coords[0],15);return;}
  const lats=coords.map(c=>c[0]),lons=coords.map(c=>c[1]);
  const bounds=[[Math.min(...lats),Math.min(...lons)],[Math.max(...lats),Math.max(...lons)]];
  ymap.setBounds(bounds,{checkZoomRange:true,zoomMargin:[116,38,170,38]});
 }
-function updateMapMarkers(){if(!routeObjects.length||!window.ymaps)return;const r=route();routeObjects.forEach((obj,index)=>{const p=r.points.find(x=>x.id===obj.pointId);if(p){obj.options.set('iconLayout',createRouteLayout(p,index,r));obj.options.set('iconShape',{type:'Rectangle',coordinates:point().id===p.id?[[-24,-58],[24,0]]:[[-22,-22],[22,22]]});obj.options.set('zIndex',point().id===p.id?140:110);}})}
+function updateMapMarkers(){hideMapStopHint();if(!routeObjects.length||!window.ymaps){updateSelectedObjectMarker();return;}const r=route();routeObjects.forEach((obj,index)=>{const p=r.points.find(x=>x.id===obj.pointId);if(p){obj.options.set('iconLayout',createRouteLayout(p,index,r));obj.options.set('iconShape',{type:'Rectangle',coordinates:point().id===p.id?[[-24,-58],[24,0]]:[[-22,-22],[22,22]]});obj.options.set('zIndex',point().id===p.id?140:110);}});updateSelectedObjectMarker();}
+function clearSelectedObjectMarker(){
+ if(ymap&&selectedObjectMark)ymap.geoObjects.remove(selectedObjectMark);
+ if(ymap&&selectedObjectLink)ymap.geoObjects.remove(selectedObjectLink);
+ selectedObjectMark=null;
+ selectedObjectLink=null;
+}
+function focusSelectedObject(){
+ const p=point(),r=route();if(!ymap||selectedObjectDistance(p)===null)return;
+ hideMapStopHint();closeSheet({skipFocus:true});
+ const seq=++mapFocusSequence;
+ const a=routeStopCoord(p),b=p.coord;
+ const bounds=[[Math.min(a[0],b[0]),Math.min(a[1],b[1])],[Math.max(a[0],b[0]),Math.max(a[1],b[1])]];
+ setTimeout(()=>{
+   if(seq!==mapFocusSequence||route()!==r||point()!==p||!ymap)return;
+   ymap.setBounds(bounds,{checkZoomRange:true,zoomMargin:[145,65,190,65],duration:250});
+ },120);
+}
+function updateSelectedObjectMarker(){
+ const p=point(),meters=selectedObjectDistance(p);
+ let objectButton=$('mapObjectButton');
+ if(!objectButton&&mapPilot&&meters!==null){
+   objectButton=document.createElement('button');objectButton.id='mapObjectButton';objectButton.type='button';objectButton.className='map-object-button';
+   objectButton.addEventListener('click',focusSelectedObject);
+   $('contextAddress')?.after(objectButton);
+ }
+ if(objectButton){
+   objectButton.hidden=meters===null;
+   objectButton.disabled=!ymap;
+   objectButton.textContent=meters===null?'':'Здание · '+meters+' м по прямой ↗';
+   objectButton.setAttribute('aria-label',meters===null?'Расположение здания':'Показать здание, '+meters+' метров от остановки по прямой');
+ }
+ let info=$('pilotObjectHint');
+ if(!info&&mapPilot&&meters!==null){
+   info=document.createElement('p');info.id='pilotObjectHint';info.className='point-now';info.setAttribute('role','status');
+   $('mapPointNow')?.after(info);
+ }
+ if(info){info.hidden=meters===null;info.textContent=meters===null?'':'Объект — в '+meters+' м от остановки по прямой. Тонкая линия связывает остановку со зданием, но не показывает пешеходный путь.';}
+ clearSelectedObjectMarker();
+ if(!ymap||!window.ymaps||meters===null)return;
+ // The connector shows the spatial relationship, not a walkable leg.
+ // Start at the assigned route anchor, even when it was set manually.
+ selectedObjectLink=new ymaps.Polyline([routeStopCoord(p),p.coord],{},{
+   strokeColor:'#75644e',strokeWidth:2,strokeOpacity:.92,strokeStyle:'solid',
+   zIndex:100,interactiveZIndex:false,openHintOnHover:false,openBalloonOnClick:false
+ });
+ ymap.geoObjects.add(selectedObjectLink);
+ selectedObjectMark=new ymaps.Placemark(p.coord,{},{iconLayout:ymaps.templateLayoutFactory.createClass('<span class="map-object-emblem" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9 12 4l9 5M5 10h14M6 11v7m4-7v7m4-7v7m4-7v7M4 19h16"/></svg></span>'),iconShape:{type:'Circle',coordinates:[0,0],radius:12},zIndex:145,openBalloonOnClick:false,openHintOnHover:false,interactiveZIndex:false});
+ selectedObjectMark.events.add('click',focusSelectedObject);
+ ymap.geoObjects.add(selectedObjectMark);
+}
+// A restrained card within the map; SDK events are used because Yandex
+// may intercept DOM events on a separate hit-test layer.
+let mapHintNode=null,mapHintArea=null,lastMapPointer='';
+function hideMapStopHint(){if(mapHintNode)mapHintNode.hidden=true;}
+function installMapStopHints(){
+ const host=$('ymap');if(!host||host.dataset.stopHints)return;
+ host.dataset.stopHints='1';
+ const area=$('mapArea')||host;
+ const tip=document.createElement('div');tip.className='map-stop-hover';tip.hidden=true;tip.setAttribute('role','tooltip');
+ const title=document.createElement('strong'),address=document.createElement('span'),state=document.createElement('small');
+ tip.append(title,address,state);area.append(tip);mapHintNode=tip;mapHintArea=area;
+ const notePointer=ev=>{lastMapPointer=ev.pointerType||'';if(lastMapPointer&&lastMapPointer!=='mouse')hideMapStopHint();};
+ host.addEventListener('pointermove',notePointer,true);
+ host.addEventListener('pointerdown',notePointer,true);
+ host.addEventListener('pointerleave',hideMapStopHint);
+ for(const type of ['pointerdown','pointercancel','wheel'])host.addEventListener(type,hideMapStopHint,true);
+}
+function showSdkStopHint(r,p,evt){
+ if(!mapHintNode||!mapHintArea||route()!==r)return;
+ if(lastMapPointer&&lastMapPointer!=='mouse')return;
+ if(!lastMapPointer&&!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches)return;
+ const cp=evt?.get('clientPixels');if(!Array.isArray(cp)||!cp.every(Number.isFinite))return;
+ const [title,address,state]=mapHintNode.children;
+ title.textContent=p.name;address.textContent=mapShortAddress(p.address);
+ const completed=mapMarkerStatus(r,p)==='passed';
+ state.hidden=!completed;state.textContent=completed?'✓ Пройдено':'';
+ mapHintNode.hidden=false;
+ const box=mapHintArea.getBoundingClientRect(),width=mapHintNode.offsetWidth,height=mapHintNode.offsetHeight;
+ const px=cp[0]-box.left,py=cp[1]-box.top;
+ const x=px+14+width>box.width-10?px-width-14:px+14;
+ const y=py+18+height>box.height-10?py-height-14:py+18;
+ mapHintNode.style.left=Math.max(8,Math.min(x,box.width-width-8))+'px';
+ mapHintNode.style.top=Math.max(8,Math.min(y,box.height-height-8))+'px';
+}
 function resizeMapSoon(){if(!ymap)return; [50,250,500].forEach(t=>setTimeout(()=>ymap.container.fitToViewport(),t))}
 function haversine(a,b){
  const toRad=v=>v*Math.PI/180;
@@ -846,7 +982,7 @@ async function startGeoWatch(){
   if(geoPendingSuccess){geoPendingSuccess(position);geoPendingSuccess=null;geoPendingError=null;}
   if($('yandexScreen')?.hidden)return;
   const coords=[position.coords.latitude,position.coords.longitude],r=route();let changed=false;
-  for(const p of r.points){if(haversine(coords,p.coord)<=220&&!passed.has(pointKey(r.id,p.id))){passed.add(pointKey(r.id,p.id));changed=true;}}
+  for(const p of r.points){if(haversine(coords,routeStopCoord(p))<=220&&!passed.has(pointKey(r.id,p.id))){passed.add(pointKey(r.id,p.id));changed=true;}}
   if(changed){saveState();renderDrawerList();updateMapMarkers();}
  },error=>{if(error.code===1)rememberGeoChoice('denied');if(geoPendingError)geoPendingError(error);geoPendingSuccess=null;geoPendingError=null;}, {enableHighAccuracy:true,maximumAge:30000,timeout:12000});
 }
@@ -865,9 +1001,9 @@ function locateUser(){
  sharedLocation(pos=>{
    const coords=[pos.coords.latitude,pos.coords.longitude];
    if(userMark)ymap.geoObjects.remove(userMark);
-   userMark=new ymaps.Placemark(coords,{hintContent:'Вы здесь'},{iconLayout:ymaps.templateLayoutFactory.createClass('<div class="route-pin-layout user-layout active" style="--route-color:#962e2a;opacity:1;filter:none;"><div class="pin-badge" style="background:#962e2a;color:#962e2a;opacity:1;filter:none;"><span class="num">◎</span></div></div>'),iconShape:{type:'Rectangle',coordinates:[[-24,-58],[24,0]]},zIndex:140});
+   userMark=new ymaps.Placemark(coords,{},{openHintOnHover:false,iconLayout:ymaps.templateLayoutFactory.createClass('<div class="route-pin-layout user-layout active" style="--route-color:#962e2a;opacity:1;filter:none;"><div class="pin-badge" style="background:#962e2a;color:#962e2a;opacity:1;filter:none;"><span class="num">◎</span></div></div>'),iconShape:{type:'Rectangle',coordinates:[[-24,-58],[24,0]]},zIndex:140});
    ymap.geoObjects.add(userMark);
-   const r=route();r.points.forEach(p=>{if(haversine(coords,p.coord)<=220)markPassed(r.id,p.id)});
+   const r=route();r.points.forEach(p=>{if(haversine(coords,routeStopCoord(p))<=220)markPassed(r.id,p.id)});
    ymap.setCenter(coords,15,{duration:300});
    geoAction.classList.remove('active');
    updateRouteUI();
@@ -1059,7 +1195,7 @@ markViewed(selectedRoute,point().id); updateRouteUI(); renderDrawerList(); close
 
 window.addEventListener('pagehide',()=>{
   if(!ymap) return;
-  try{localStorage.setItem('gm_map_view_v1',JSON.stringify({center:ymap.getCenter(),zoom:ymap.getZoom(),updatedAt:Date.now()}));}catch(error){}
+  try{localStorage.setItem(mapPilot?'gm_map_view_pilot_v1':'gm_map_view_v1',JSON.stringify({center:ymap.getCenter(),zoom:ymap.getZoom(),updatedAt:Date.now()}));}catch(error){}
 });
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
