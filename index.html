@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#962e2a" />
   <title>Город музыки и театров</title>
   <link rel="manifest" href="./manifest.webmanifest?v=watercolor-83" />
-  <link rel="stylesheet" href="./styles.css?v=watercolor-97" />
+  <link rel="stylesheet" href="./styles.css?v=watercolor-99" />
   <link rel="stylesheet" href="./routes.css?v=watercolor-92" />
 </head>
 <body>
@@ -96,6 +96,26 @@
         <div class="map-feedback" id="mapFeedback" role="status" aria-live="polite" hidden></div>
         <div class="map-feedback geo-status" id="geoStatus" role="status" hidden></div>
         <a class="map-data-credit" id="mapDataCredit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" hidden>© OpenStreetMap</a>
+        <section id="walkDemo">
+          <header>
+            <div class="source" role="group" aria-label="Источник геолокации">
+              <button type="button" id="useDemo">Демо</button>
+              <button type="button" id="useGps">Мой GPS</button>
+            </div>
+            <output id="demoCount"></output>
+          </header>
+          <nav>
+            <button id="demoPlay">Старт</button>
+            <button id="demoTurn">Назад</button>
+            <select id="demoMode" aria-label="Сценарий GPS">
+              <option value="walk">По линии</option>
+              <option value="weak">Слабый GPS</option>
+              <option value="away">Во двор</option>
+            </select>
+            <button id="demoReset">Сначала</button>
+          </nav>
+          <progress id="demoProgress" aria-label="Пройденная часть маршрута"></progress>
+        </section>
       </div>
       <section class="point-sheet closed" id="pointSheet">
         <div class="sheet-topbar">
@@ -429,9 +449,10 @@
     </aside>
 <dialog class="cast-photo-dialog" id="castPhotoDialog" aria-label="Архивная фотография"><button class="cast-photo-close" type="button" aria-label="Закрыть фотографию">×</button><img alt=""><p></p></dialog>
   <script src="./admin/config.js?v=watercolor-87"></script>
-  <script src="./walk.progress.js?v=watercolor-98"></script>
-  <script src="./routes.api.js?v=watercolor-98"></script>
-  <script src="./map.yandex.js?v=watercolor-97"></script>
-  <script src="./app.watercolor.js?v=watercolor-98"></script>
+  <script src="./walk.progress.js?v=watercolor-99"></script>
+  <script src="./routes.api.js?v=watercolor-99"></script>
+  <script src="./walk.demo.js?v=watercolor-99"></script>
+  <script src="./map.yandex.js?v=watercolor-99"></script>
+  <script src="./app.watercolor.js?v=watercolor-99"></script>
 </body>
 </html>

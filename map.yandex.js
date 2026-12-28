@@ -3,7 +3,7 @@
   const FOLLOW_ENTER_M = 100;
   const FOLLOW_EXIT_M = 150;
   const DEFAULT_COLOR = '#962e2a';
-  const VIEW_STORAGE_KEY = (document.documentElement.dataset.storagePrefix || '') + 'gm_map_view_v1';
+  const VIEW_STORAGE_KEY = walkLocation.storagePrefix + 'gm_map_view_v1';
   const PIN_SHAPE = { type: 'Rectangle', coordinates: [[-24, -58], [24, 0]] };
   const DOT_SHAPE = { type: 'Rectangle', coordinates: [[-22, -22], [22, 22]] };
   const WALKED_STROKES = [

@@ -46,7 +46,7 @@ const landmarks=[
  {title:'Собор Владимирской иконы Божией Матери',coord:[59.928181,30.348258],img:'./assets/vladimir.svg'},
  {title:'Аничков мост',coord:[59.933203,30.343375],img:'./assets/anichkov.svg'}
 ];
-const storagePrefix=document.documentElement.dataset.storagePrefix||'';
+const storagePrefix=walkLocation.storagePrefix;
 const PROGRESS_STORAGE_KEY=storagePrefix+'gm_progress_v2';
 function readProgressState(){
   try{
@@ -82,7 +82,7 @@ const routeMap=window.createYandexRouteMap?.({
  loadMapConfig:window.loadMuseumMapConfig,
  onObjectFocus:()=>closeSheet(),
  onReady:()=>{
-   geoAction.disabled=!navigator.geolocation;
+   geoAction.disabled=!walkLocation.provider;
    renderUserPosition();
  },
 });
@@ -163,10 +163,12 @@ async function reloadWalk(signal){
  const index=routes.indexOf(current);
  const updated=presentRoute(next,index);
  routes[index]=updated;
- if(geoWatch)geoWatch.track=null;
+ if(walkLocation.demo)stopGeoWatch();
+ else if(geoWatch)geoWatch.track=null;
  markViewed(updated.id,selectedPoints[updated.id]);
  if(pointStoryOverlay?.classList.contains('open'))pointStoryScroll?.removeAttribute('data-point-key');
  updateRouteUI();
+ if(walkLocation.demo)startGeoWatch();
  return updated;
 }
 function saveProgress(){
@@ -351,6 +353,7 @@ function renderDrawerList(){
  updateDrawerHint();
 }
 function updateStepEstimate(){
+ walkLocation.update(route(),drawerProgressLabel.textContent);
  const r=route(),estimate=$('estimatedSteps');
  if(!estimate)return;
  if(!r.walkGeometry){
@@ -905,7 +908,7 @@ function confirmStop(watch,accuracy){
 }
 function stopGeoWatch(){
  if(geoWatch){
-   navigator.geolocation.clearWatch(geoWatch.id);
+   walkLocation.provider.clearWatch(geoWatch.id);
    clearTimeout(geoWatch.expiry);
    if(geoWatch.here)setCurrentStop(geoWatch,null);
    geoWatch=null;
@@ -979,14 +982,15 @@ function receiveUserPosition(watch,{coords,timestamp}){
 function startGeoWatch(){
  if(!routeMap||yandexScreen.hidden||document.hidden||geoWatch?.routeId===selectedRoute)return;
  if(geoWatch)stopGeoWatch();
- if(!navigator.geolocation)return setGeoStatus('Геолокация недоступна в этом браузере.',true);
+ if(walkLocation.demo&&!route()?.walkGeometry)return;
+ if(!walkLocation.provider)return setGeoStatus('Геолокация недоступна в этом браузере.',true);
  if(geoDenied)return setGeoStatus(GEO_DENIED_MESSAGE,true);
 
  const watch={routeId:selectedRoute,pending:true};
  geoWatch=watch;
  setGeoStatus('Определяем местоположение…');
  const current=()=>geoWatch===watch&&watch.routeId===selectedRoute&&!yandexScreen.hidden&&!document.hidden;
- watch.id=navigator.geolocation.watchPosition(position=>{
+ watch.id=walkLocation.provider.watchPosition(position=>{
    if(current())receiveUserPosition(watch,position);
  },error=>{
    if(!current())return;
@@ -1224,7 +1228,10 @@ routeChoiceList.addEventListener('click',event=>{
 document.querySelectorAll('.museum-event').forEach(event=>event.addEventListener('click',e=>e.preventDefault()));
 audio.addEventListener('play',()=>audioPlay.classList.add('playing'));audio.addEventListener('pause',()=>audioPlay.classList.remove('playing'));audio.addEventListener('loadedmetadata',()=>audioDuration.textContent=formatTime(audio.duration));audio.addEventListener('timeupdate',()=>{audioCurrent.textContent=formatTime(audio.currentTime);if(audio.duration)audioSeek.value=String(audio.currentTime/audio.duration*100)});audioSeek.addEventListener('input',()=>{if(audio.duration)audio.currentTime=Number(audioSeek.value)/100*audio.duration});audioPlay.addEventListener('click',toggleAudio);
 closeSheet();
-if(homeReturnState)void refreshRoutes();
+if(walkLocation.resumeId){
+ selectedRoute=walkLocation.resumeId;
+ void refreshRoutes().then(()=>show(route()?.id===walkLocation.resumeId?'yandex':'routes'));
+}else if(homeReturnState)void refreshRoutes();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   window.addEventListener('load', async () => {
