@@ -80,6 +80,7 @@
     let route;
     let renderedRoute;
     let routeLayer;
+    const walkedLines = [];
     let routeRequest;
     let pointStatuses = new Map();
     const markers = [];
@@ -322,6 +323,7 @@
     }
 
     function removeRouteLayer() {
+      walkedLines.length = 0;
       routeRequest?.abort();
       routeRequest = null;
       if (routeLayer) {
@@ -354,6 +356,29 @@
       }
     }
 
+    function updateWalkProgress() {
+      if (!routeLayer || !route.progress) return;
+      route.progress.ranges.forEach((ranges, part) => {
+        const lines = walkedLines[part] ??= [];
+        while (lines.length > ranges.length) routeLayer.remove(lines.pop().line);
+        ranges.forEach((range, index) => {
+          const existing = lines[index];
+          if (existing?.range === range) return;
+          const path = walkIntervalPath(route.walkGeometry.parts[part], range);
+          if (existing) {
+            existing.line.geometry.setCoordinates(path);
+            existing.range = range;
+          } else {
+            const line = new api.Polyline(path, {}, {
+              ...LOCATION_OPTIONS, strokeColor: '#526b55', strokeWidth: 5, zIndex: 5,
+            });
+            routeLayer.add(line);
+            lines.push({ range, line });
+          }
+        });
+      });
+    }
+
     function renderWalkingRoute() {
       if (!route.walkGeometry) {
         showFeedback(route.walkUnavailable ? 'Пешеходный маршрут недоступен.' : 'Пешеходная линия ещё не опубликована.', retryWalkingRoute);
@@ -363,13 +388,14 @@
         const { parts, usesOpenStreetMap } = route.walkGeometry;
         const layer = new api.GeoObjectCollection();
         for (const { path } of parts) layer.add(new api.Polyline(path, {}, {
-          strokeColor:'#f8eddd',strokeWidth:8,strokeOpacity:.80,openHintOnHover:false,openBalloonOnClick:false
+          ...LOCATION_OPTIONS, zIndex: 0, strokeColor:'#f8eddd',strokeWidth:8,strokeOpacity:.80
         }));
         for (const { path } of parts) layer.add(new api.Polyline(path, {}, {
-          strokeColor:route.color,strokeWidth:4,strokeOpacity:.88,strokeStyle:'shortdash',openHintOnHover:false,openBalloonOnClick:false
+          ...LOCATION_OPTIONS, zIndex: 1, strokeColor:route.color,strokeWidth:4,strokeOpacity:.88,strokeStyle:'shortdash'
         }));
         routeLayer = layer;
         map.geoObjects.add(layer);
+        updateWalkProgress();
         if (dataCredit) dataCredit.hidden = !usesOpenStreetMap;
         showFeedback('');
         return layer.getBounds();
@@ -607,7 +633,7 @@
     container.addEventListener('touchmove', takeCameraControl, { passive: true, capture: true });
     container.addEventListener('wheel', takeCameraControl, { passive: true });
     window.addEventListener('pagehide', saveMapView);
-    return { show, hide, setRoute, setSelection, focusSelectedPoint, showUserPosition, clearUserPosition, focusUserPosition };
+    return { show, hide, setRoute, setSelection, focusSelectedPoint, showUserPosition, clearUserPosition, focusUserPosition, updateWalkProgress };
   }
 
   window.createYandexRouteMap = createYandexRouteMap;

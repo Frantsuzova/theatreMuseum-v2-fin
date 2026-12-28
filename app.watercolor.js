@@ -138,11 +138,16 @@ function withPublishedPoints(routeData,points){
  return updated;
 }
 function presentRoute(published,index){
+ const geometry=published.walkGeometry;
+ const previous=route(published.id);
+ const samePath=geometry&&previous?.walkGeometry&&geometry.parts.length===previous.walkGeometry.parts.length&&
+   geometry.parts.every((part,i)=>JSON.stringify(part.path)===JSON.stringify(previous.walkGeometry.parts[i].path));
  const name=normalizeRouteName(published.name);
  const legacyName=name==='прогулка с римским-корсаковым и шаляпиным'?'римский-корсаков — шаляпин':name;
  const local=routePresentation.find(item=>normalizeRouteName(item.name)===legacyName);
  return withPublishedPoints({
    ...published,
+   progress:samePath?previous.progress:geometry&&{ranges:geometry.parts.map(()=>[]),meters:0},
    number:index+1,
    legacyId:local?.id,
    color:local?.color||'#962e2a',
@@ -159,6 +164,7 @@ async function reloadWalk(signal){
  const index=routes.indexOf(current);
  const updated=presentRoute(next,index);
  routes[index]=updated;
+ if(geoWatch)geoWatch.track=null;
  markViewed(updated.id,selectedPoints[updated.id]);
  if(pointStoryOverlay?.classList.contains('open'))pointStoryScroll?.removeAttribute('data-point-key');
  updateRouteUI();
@@ -346,12 +352,10 @@ function updateStepEstimate(){
    estimate.textContent='—';
    return;
  }
- let distance=0;
- for(let i=1;i<r.points.length;i++){
-   if(passed.has(pointKey(r.id,r.points[i-1].id))&&passed.has(pointKey(r.id,r.points[i].id)))distance+=haversine(r.points[i-1].coord,r.points[i].coord)*1.25;
- }
- const steps=Math.round(distance/.75),formatter=new Intl.NumberFormat('ru-RU');
- estimate.textContent=`${formatter.format(steps)} шагов`;
+ const meters=r.progress.meters;
+ const steps=Math.round(meters/.75);
+ const label=steps%10===1&&steps%100!==11?'шаг':steps%10>=2&&steps%10<=4&&(steps%100<12||steps%100>14)?'шага':'шагов';
+ estimate.textContent=`${Math.round(meters).toLocaleString('ru-RU')} м · ≈ ${steps.toLocaleString('ru-RU')} ${label}`;
 }
 function setDrawerTab(tab){
  drawerTabs.forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
@@ -881,6 +885,7 @@ function expireUserPosition(watch){
  if(geoWatch!==watch)return;
  watch.pending=false;
  watch.position=null;
+ watch.track=null;
  watch.candidate=null;
  watch.focus=false;
  routeMap.clearUserPosition();
@@ -903,11 +908,15 @@ function receiveUserPosition(watch,{coords,timestamp}){
  if(!Number.isFinite(expiresAt)||expiresAt<=now||!Number.isFinite(accuracy)||accuracy<0||
     !Number.isFinite(latitude)||!Number.isFinite(longitude)){
    watch.candidate=null;
+   watch.track=null;
    if(!watch.position)expireUserPosition(watch);
    return;
  }
  if(watch.position&&expiresAt<=watch.position.expiresAt)return;
- if(watch.position&&watch.position.expiresAt<=now)watch.candidate=null;
+ if(watch.position&&watch.position.expiresAt<=now){
+   watch.candidate=null;
+   watch.track=null;
+ }
 
  const approximate=accuracy>GEO_MAX_ACCURACY_M;
  watch.pending=false;
@@ -916,8 +925,19 @@ function receiveUserPosition(watch,{coords,timestamp}){
  watch.expiry=setTimeout(()=>expireUserPosition(watch),expiresAt-now);
  setGeoStatus(approximate?'Уточняем местоположение…':'');
  renderUserPosition();
- if(approximate||!watch.position)watch.candidate=null;
- else confirmStop(watch,accuracy);
+ if(approximate||!watch.position){
+   watch.candidate=null;
+   watch.track=null;
+   return;
+ }
+ confirmStop(watch,accuracy);
+ const r=route();
+ if(!r.walkGeometry)return;
+ watch.track??={};
+ if(advanceWalk(r.progress,r.walkGeometry,watch.track,watch.position.coords,timestamp,accuracy)){
+   routeMap.updateWalkProgress();
+   updateStepEstimate();
+ }
 }
 function startGeoWatch(){
  if(!routeMap||yandexScreen.hidden||document.hidden||geoWatch?.routeId===selectedRoute)return;
