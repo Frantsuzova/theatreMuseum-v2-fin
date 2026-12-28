@@ -1,15 +1,9 @@
 (() => {
-  function normalizeRouteName(name) {
-    return String(name ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru-RU');
-  }
-
-  const publishedRouteNames = new Map([
-    [normalizeRouteName('Римский-Корсаков — Шаляпин'), normalizeRouteName('Прогулка с Римским-Корсаковым и Шаляпиным')],
-  ]);
+  const text = value => typeof value === 'string' ? value.trim() : '';
+  const unwrap = value => value?.textValue ?? value?.stringValue ?? value?.value ?? value;
 
   function readPublishedDocument(row) {
-    const stored = row?.content_json;
-    const document = stored?.textValue ?? stored?.stringValue ?? stored?.value ?? stored ?? row;
+    const document = unwrap(row?.content_json) ?? row;
     if (typeof document !== 'string') return document;
     try {
       return JSON.parse(document);
@@ -35,23 +29,22 @@
     return config.yandexMapsApiKey.trim();
   }
 
-  async function loadPublishedRoute(name, signal) {
-    const base = apiBase();
-
-    const response = await fetch(`${base}/v1/routes`, { cache: 'no-store', credentials: 'omit', signal });
+  async function loadMuseumRoutes(signal) {
+    const response = await fetch(`${apiBase()}/v1/routes`, { cache: 'no-store', credentials: 'omit', signal });
     if (!response.ok) throw new Error(`Public routes returned HTTP ${response.status}`);
     const { routes } = await response.json();
     if (!Array.isArray(routes)) throw new Error('Invalid public routes response');
 
-    const title = normalizeRouteName(name);
-    if (!title) return null;
-    const documents = routes.map(readPublishedDocument);
-    const routesNamed = candidate => documents.filter(route => normalizeRouteName(route?.name ?? route?.title) === candidate);
-    const publishedTitle = publishedRouteNames.get(title);
-    const preferredMatches = publishedTitle ? routesNamed(publishedTitle) : [];
-    const matches = preferredMatches.length ? preferredMatches : routesNamed(title);
-    if (matches.length > 1) throw new Error('More than one published route has this name');
-    return matches[0] ?? null;
+    const published = new Map();
+    for (const row of routes) {
+      const route = readPublishedRoute(row);
+      if (route) published.set(route.id, route);
+    }
+    const items = [...published.values()];
+    await Promise.all(items.map(async ({ walkGeometry }) => {
+      if (walkGeometry) walkGeometry.version = await walkGeometryVersion(walkGeometry).catch(() => null);
+    }));
+    return items;
   }
 
   function readCoord(point) {
@@ -86,20 +79,35 @@
     });
   }
 
-  // Local preview, not a publication. The normal route always uses the public API.
-  const mapPilot = new URLSearchParams(location.search).get('mapPilot') === '1';
-  const pilotData = {"points":[{"id":"1","name":"Санкт-Петербургский государственный музей театрального и музыкального искусства, Музей-квартира Н. А. Римского-Корсакова","address":"Загородный просп., 28Б, Санкт-Петербург","coord":[59.924567,30.340964],"walkCoord":[59.924606114444046,30.340951636796653],"summary":"","currentName":""},{"id":"3","name":"Доходный дом Алферьевых-Завойко","address":"ул. Марата, 52, Санкт-Петербург","coord":[59.923247,30.350771],"walkCoord":[59.923308157427336,30.350371844048496],"summary":"","currentName":""},{"id":"4","name":"Ямские бани","address":"ул. Достоевского, 9, Санкт-Петербург","coord":[59.925814,30.349602],"walkCoord":[59.92580314121182,30.349682798338655],"summary":"","currentName":""},{"id":"5","name":"Доходный дом М.С. Викторовой","address":"Колокольная ул., 2/18, Санкт-Петербург","coord":[59.929087,30.348553],"walkCoord":[59.92909060499907,30.347850449626108],"summary":"","currentName":""},{"id":"6","name":"Библиотека им. В. В. Маяковского","address":"наб. реки Фонтанки, 44, Санкт-Петербург","coord":[59.932201,30.343447],"walkCoord":[59.93221791713755,30.34336118680637],"summary":"","currentName":""},{"id":"2","name":"Санкт-Петербургский государственный музей театрального и музыкального искусства","address":"ул. Зодчего Росси, 2, Санкт-Петербург","coord":[59.931116,30.336649],"walkCoord":[59.931130455552335,30.336658408000524],"summary":"","currentName":""}],"pointsUnavailable":false,"pilot":true,"walkGeoJson":{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[30.340951636796653,59.924606114444046],[30.339986041551292,59.92511237013029],[30.342432216172856,59.92614640021515],[30.344897986827235,59.92508718583982],[30.347887575648016,59.92389694016059],[30.350167904689968,59.92297309744594],[30.350403939083336,59.92336088762054],[30.35100475390267,59.92444883017408],[30.349137936428292,59.92478274595737],[30.349695835903393,59.92582755743351],[30.349793506239337,59.926029076781134],[30.34750289974059,59.92624718913741],[30.347717476461774,59.92779816891051],[30.347848472882006,59.92899366612146],[30.347869930554086,59.930045943269505],[30.344994602490104,59.930670580445216],[30.342621309475124,59.93127368105952],[30.34337232799933,59.932232135597694],[30.343887312130192,59.933115181467734],[30.342449648098203,59.93328748035062],[30.338096072032513,59.93380114765737],[30.336658408000524,59.931130455552335]]}},{"type":"Feature","properties":{"name":"Санкт-Петербургский государственный музей театрального и музыкального искусства, Музей-квартира Н. А. Римского-Корсакова"},"geometry":{"type":"Point","coordinates":[30.340964,59.924567]}},{"type":"Feature","properties":{"name":"Доходный дом Алферьевых-Завойко"},"geometry":{"type":"Point","coordinates":[30.350771,59.923247]}},{"type":"Feature","properties":{"name":"Ямские бани"},"geometry":{"type":"Point","coordinates":[30.349602,59.925814]}},{"type":"Feature","properties":{"name":"Доходный дом М.С. Викторовой"},"geometry":{"type":"Point","coordinates":[30.348553,59.929087]}},{"type":"Feature","properties":{"name":"Библиотека им. В. В. Маяковского"},"geometry":{"type":"Point","coordinates":[30.343447,59.932201]}},{"type":"Feature","properties":{"name":"Санкт-Петербургский государственный музей театрального и музыкального искусства"},"geometry":{"type":"Point","coordinates":[30.336649,59.931116]}}]}};
-  async function loadMuseumMapRoute({ id, name }, signal) {
-    if (mapPilot && id === 1) return structuredClone(pilotData);
-    const published = await loadPublishedRoute(name, signal);
-    const walkGeoJson = published?.walkGeoJson ?? null;
+  function readPublishedRoute(row) {
+    const document = readPublishedDocument(row);
+    const id = String(document?.id ?? unwrap(row?.route_id) ?? '');
+    const name = text(document?.name) || text(document?.title);
+    if (!/^[\w-]{1,100}$/.test(id) || !name) return null;
+
+    const route = {
+      id,
+      name,
+      summary: text(document.shortDescription),
+      intro: text(document.intro),
+      context: text(document.context),
+      walkGeometry: null,
+      walkUnavailable: false,
+    };
+    if (document.walkGeoJson != null) {
+      try {
+        route.walkGeometry = prepareWalkGeometry(document.walkGeoJson);
+      } catch {
+        route.walkUnavailable = true;
+      }
+    }
     try {
-      return { points: readPoints(published?.points, Boolean(walkGeoJson)), pointsUnavailable: false, walkGeoJson };
+      return { ...route, points: readPoints(document.points, Boolean(route.walkGeometry)), pointsUnavailable: false };
     } catch {
-      return { points: null, pointsUnavailable: true, walkGeoJson };
+      return { ...route, points: null, pointsUnavailable: true };
     }
   }
 
-  window.loadMuseumMapRoute = loadMuseumMapRoute;
+  window.loadMuseumRoutes = loadMuseumRoutes;
   window.loadMuseumMapConfig = loadMuseumMapConfig;
 })();
