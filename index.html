@@ -1,14 +1,14 @@
 <!doctype html>
 <html lang="ru">
 <head>
-  <meta name="app-build" content="watercolor-v91" />
+  <meta name="app-build" content="watercolor-v93" />
   <meta name="yandex-maps-api-key" content="" />
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#962e2a" />
   <title>Город музыки и театров</title>
   <link rel="manifest" href="./manifest.webmanifest?v=watercolor-83" />
-  <link rel="stylesheet" href="./styles.css?v=watercolor-91" />
+  <link rel="stylesheet" href="./styles.css?v=watercolor-93" />
   <link rel="stylesheet" href="./routes.css?v=watercolor-83" />
 </head>
 <body>
@@ -103,13 +103,14 @@
       <div class="map-area" id="mapArea">
         <div id="ymap"></div>
         <div class="map-cinema"></div>
-        <button class="geo-action" id="geoAction" type="button" aria-label="Показать мою геолокацию"><span>⌖</span></button>
+        <button class="geo-action" id="geoAction" type="button" aria-label="Показать моё местоположение" disabled><span>⌖</span></button>
         <div class="map-credit-mask"></div>
       </div>
       <div class="map-context" id="mapContext">
         <button type="button" class="map-context-route" id="contextRouteLink" aria-label="Открыть информацию о выбранном маршруте"><span class="map-context-route-title"><small>Ваш маршрут</small><b id="contextRoute">01</b></span><span class="map-context-point" id="pointCounter">Точка 1 из 2</span></button>
         <span class="map-context-address"><small>Адрес точки</small><strong id="contextAddress">Загородный проспект, 28</strong></span>
         <div class="map-feedback" id="mapFeedback" role="status" aria-live="polite" hidden></div>
+        <div class="map-feedback geo-status" id="geoStatus" role="status" hidden></div>
         <a class="map-data-credit" id="mapDataCredit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" hidden>© OpenStreetMap</a>
       </div>
       <section class="point-sheet closed" id="pointSheet">
@@ -445,7 +446,7 @@
 <dialog class="cast-photo-dialog" id="castPhotoDialog" aria-label="Архивная фотография"><button class="cast-photo-close" type="button" aria-label="Закрыть фотографию">×</button><img alt=""><p></p></dialog>
   <script src="./admin/config.js?v=watercolor-87"></script>
   <script src="./routes.api.js?v=watercolor-91"></script>
-  <script src="./map.yandex.js?v=watercolor-91"></script>
-  <script src="./app.watercolor.js?v=watercolor-91"></script>
+  <script src="./map.yandex.js?v=watercolor-93"></script>
+  <script src="./app.watercolor.js?v=watercolor-93"></script>
 </body>
 </html>

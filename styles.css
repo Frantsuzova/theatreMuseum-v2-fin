@@ -11764,6 +11764,15 @@ body.walk-wide #yandexScreen #pointSheet:not(.closed){max-height:calc(100% - var
   font-size:12px;
 }
 .map-feedback[hidden]{display:none!important}
+.geo-status{color:#594638;font:500 12px/1.35 var(--body-font),sans-serif}
+.geo-action:disabled{opacity:.55;cursor:default}
+#ymap .map-user-position{
+  position:absolute;left:0;top:0;transform:translate(-50%,-50%);box-sizing:border-box;
+  width:16px;height:16px;border:3px solid #fff8ed;border-radius:50%;
+  background:#352c29!important;box-shadow:0 0 0 5px #352c2926,0 2px 6px #352c2959;
+  pointer-events:none;
+}
+#ymap.approximate-location .map-user-position{opacity:.65!important}
 .map-retry{border:0;background:none;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:2px 5px;min-height:32px}
 .map-data-credit{grid-column:1/-1;justify-self:start;pointer-events:auto;color:inherit;font-size:11px}
 .map-data-credit[hidden]{display:none!important}

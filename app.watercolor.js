@@ -74,13 +74,17 @@ let viewed=new Set(persistedProgress.viewed||[]);
 const HOME_RETURN_KEY=mapPilot?'gm_home_return_map_pilot_v1':'gm_home_return_v1';
 let homeReturnState=null;
 let routeChoiceExpanded=false,routeDetailOrigin='routes';
-let mapSource='intro', routeListOrigin='intro', geoWatchId=null;
+let mapSource='intro', routeListOrigin='intro';
 const routesWithPublishedPoints=new Map();
 const routeMap=window.createYandexRouteMap?.({
  container:$('ymap'), context:$('mapContext'), sheet:pointSheet, feedback:$('mapFeedback'),
  dataCredit:$('mapDataCredit'), onPointSelect:selectPoint, onRoutePoints:applyPublishedPoints,
  loadRouteData:window.loadMuseumMapRoute, loadMapConfig:window.loadMuseumMapConfig,
  onObjectFocus:()=>closeSheet(false),
+ onReady:()=>{
+   geoAction.disabled=!navigator.geolocation;
+   renderUserPosition();
+ },
 });
 const drawerBottomHint=document.querySelector('.drawer-bottom-hint');
 const pointGalleryOverlay=$('pointGalleryOverlay'), pointStoryOverlay=$('pointStoryOverlay');
@@ -145,7 +149,6 @@ function saveState(){
   sessionStorage.setItem('gm_viewed_routes',JSON.stringify([...viewed]));
 }
 function markViewed(routeId,pointId){viewed.add(pointKey(routeId,pointId));saveState();}
-function markPassed(routeId,pointId){passed.add(pointKey(routeId,pointId));saveState();}
 function statusForPoint(routeId,pointId){const key=pointKey(routeId,pointId);if(passed.has(key))return'passed';if(viewed.has(key))return'viewed';return'unvisited';}
 function labelForPoint(routeId,pointId){const st=statusForPoint(routeId,pointId);return st==='passed'?'пройдена':st==='viewed'?'просмотрена':'впереди'}
 function exploredCount(){const r=route();return r.points.filter(p=>viewed.has(pointKey(r.id,p.id))||passed.has(pointKey(r.id,p.id))).length}
@@ -163,7 +166,6 @@ function show(name,source='intro'){
    });
  }
  if(name==='yandex'){
-   startGeoWatch();
    mapSource=source;
    closeDrawer();
    closePointOverlay(pointGalleryOverlay);
@@ -172,6 +174,7 @@ function show(name,source='intro'){
    closeSheet(false);
    if(routeMap){
      routeMap.show(route());
+     startGeoWatch();
    }else{
      const feedback=$('mapFeedback');
      feedback.textContent='Карта недоступна. Адреса есть в списке точек.';
@@ -746,48 +749,114 @@ function haversine(a,b){
  const h=Math.sin(dLat/2)**2+Math.cos(lat1)*Math.cos(lat2)*Math.sin(dLon/2)**2;
  return 2*R*Math.asin(Math.sqrt(h));
 }
-let geoRequested=false,geoLastPosition=null,geoPendingSuccess=null,geoPendingError=null;
-let geoGatePending=false;
-const GEO_PERMISSION_KEY='theatre-geolocation-choice-v1';
-function rememberGeoChoice(value){try{localStorage.setItem(GEO_PERMISSION_KEY,value)}catch(e){}}
-async function startGeoWatch(){
- if($('yandexScreen')?.hidden || geoWatchId!==null||geoRequested||geoGatePending||!navigator.geolocation)return;
- geoGatePending=true;
- let remembered=null;try{remembered=localStorage.getItem(GEO_PERMISSION_KEY)}catch(e){}
- let permission=null;try{permission=await navigator.permissions?.query({name:'geolocation'})}catch(e){}
- if(permission?.state==='denied'){rememberGeoChoice('denied');geoGatePending=false;return;}
- if(remembered && permission?.state!=='granted'){geoGatePending=false;return;}
- if($('yandexScreen')?.hidden){geoGatePending=false;return;}
- geoRequested=true;geoGatePending=false;rememberGeoChoice('asked');
- geoWatchId=navigator.geolocation.watchPosition(position=>{
-  rememberGeoChoice('granted');geoLastPosition=position;
-  if(geoPendingSuccess){geoPendingSuccess(position);geoPendingSuccess=null;geoPendingError=null;}
-  if($('yandexScreen')?.hidden)return;
-  const coords=[position.coords.latitude,position.coords.longitude],r=route();let changed=false;
-  for(const p of r.points){if(haversine(coords,p.walkCoord||p.coord)<=220&&!passed.has(pointKey(r.id,p.id))){passed.add(pointKey(r.id,p.id));changed=true;}}
-  if(changed){saveState();renderDrawerList();updateMapMarkers();}
- },error=>{if(error.code===1)rememberGeoChoice('denied');if(geoPendingError)geoPendingError(error);geoPendingSuccess=null;geoPendingError=null;}, {enableHighAccuracy:true,maximumAge:30000,timeout:12000});
+const GEO_MAX_AGE_MS=15000;
+const GEO_MAX_ACCURACY_M=25;
+const GEO_DENIED_MESSAGE='Разрешите геолокацию в настройках браузера и нажмите ⌖.';
+const geoStatus=$('geoStatus');
+let geoWatch=null,geoDenied=false;
+
+function setGeoStatus(message='',error=false){
+ if(geoStatus.textContent!==message)geoStatus.textContent=message;
+ geoStatus.hidden=!message;
+ geoAction.classList.toggle('error',error);
 }
-function stopGeoWatch(){/* One shared watch per page prevents repeated permission prompts on navigation. */}
-function sharedLocation(success,error){
- if(geoLastPosition){success(geoLastPosition);return;}
- if(geoPendingSuccess)return;
- if(geoRequested&&geoWatchId===null){error({code:1});return;}
- geoPendingSuccess=success;geoPendingError=error;startGeoWatch();
- setTimeout(()=>{if(geoPendingError){geoPendingError({code:3});geoPendingSuccess=null;geoPendingError=null;}},12000);
+function markNearbyPoints(coords){
+ const r=route();
+ let changed=false;
+ for(const p of r.points){
+   const key=pointKey(r.id,p.id);
+   if(!passed.has(key)&&haversine(coords,p.walkCoord||p.coord)<=220){
+     passed.add(key);
+     changed=true;
+   }
+ }
+ if(changed){saveState();renderDrawerList();updateMapMarkers();}
 }
-window.addEventListener('pagehide',()=>{if(geoWatchId!==null)navigator.geolocation?.clearWatch(geoWatchId)});
+function stopGeoWatch(){
+ if(geoWatch){
+   navigator.geolocation.clearWatch(geoWatch.id);
+   clearTimeout(geoWatch.expiry);
+   geoWatch=null;
+   routeMap.clearUserPosition();
+ }
+ setGeoStatus();
+}
+function expireUserPosition(watch){
+ if(geoWatch!==watch)return;
+ watch.pending=false;
+ watch.position=null;
+ watch.focus=false;
+ routeMap.clearUserPosition();
+ setGeoStatus('Нет свежих координат. Нажмите ⌖, чтобы повторить.',true);
+}
+function renderUserPosition(){
+ const position=geoWatch?.position;
+ if(!position)return;
+ if(position.expiresAt<=Date.now())return expireUserPosition(geoWatch);
+ routeMap.showUserPosition(position.coords,position.radius);
+ if(geoWatch.focus){
+   routeMap.focusUserPosition();
+   geoWatch.focus=false;
+ }
+}
+function receiveUserPosition(watch,{coords,timestamp}){
+ const {latitude,longitude,accuracy}=coords;
+ const now=Date.now();
+ const expiresAt=Math.min(now,timestamp)+GEO_MAX_AGE_MS;
+ if(!Number.isFinite(expiresAt)||expiresAt<=now||!Number.isFinite(accuracy)||accuracy<0||
+    !Number.isFinite(latitude)||!Number.isFinite(longitude)){
+   if(!watch.position)expireUserPosition(watch);
+   return;
+ }
+ if(watch.position&&expiresAt<=watch.position.expiresAt)return;
+
+ const approximate=accuracy>GEO_MAX_ACCURACY_M;
+ watch.pending=false;
+ watch.position={coords:[latitude,longitude],radius:approximate?accuracy:0,expiresAt};
+ clearTimeout(watch.expiry);
+ watch.expiry=setTimeout(()=>expireUserPosition(watch),expiresAt-now);
+ setGeoStatus(approximate?'Уточняем местоположение…':'');
+ renderUserPosition();
+ if(!approximate&&watch.position)markNearbyPoints(watch.position.coords);
+}
+function startGeoWatch(){
+ if(!routeMap||yandexScreen.hidden||document.hidden||geoWatch?.routeId===selectedRoute)return;
+ if(geoWatch)stopGeoWatch();
+ if(!navigator.geolocation)return setGeoStatus('Геолокация недоступна в этом браузере.',true);
+ if(geoDenied)return setGeoStatus(GEO_DENIED_MESSAGE,true);
+
+ const watch={routeId:selectedRoute,pending:true};
+ geoWatch=watch;
+ setGeoStatus('Определяем местоположение…');
+ const current=()=>geoWatch===watch&&watch.routeId===selectedRoute&&!yandexScreen.hidden&&!document.hidden;
+ watch.id=navigator.geolocation.watchPosition(position=>{
+   if(current())receiveUserPosition(watch,position);
+ },error=>{
+   if(!current())return;
+   if(error.code===1){
+     geoDenied=true;
+     stopGeoWatch();
+     setGeoStatus(GEO_DENIED_MESSAGE,true);
+   }else if(!watch.position){
+     expireUserPosition(watch);
+   }
+ },{enableHighAccuracy:true,maximumAge:0,timeout:12000});
+}
 function locateUser(){
- if(!routeMap?.isReady()||!navigator.geolocation){geoAction.classList.add('error');setTimeout(()=>geoAction.classList.remove('error'),1000);return}
- geoAction.classList.add('active');
- sharedLocation(pos=>{
-   const coords=[pos.coords.latitude,pos.coords.longitude];
-   routeMap.showUserPosition(coords);
-   const r=route();r.points.forEach(p=>{if(haversine(coords,p.walkCoord||p.coord)<=220)markPassed(r.id,p.id)});
-   geoAction.classList.remove('active');
-   updateRouteUI();
- },()=>{geoAction.classList.remove('active');geoAction.classList.add('error');setTimeout(()=>geoAction.classList.remove('error'),1200)},{enableHighAccuracy:true,timeout:8000,maximumAge:60000})
+ if(geoWatch?.position?.expiresAt>Date.now())return routeMap.focusUserPosition();
+ if(!geoWatch?.pending){
+   stopGeoWatch();
+   geoDenied=false;
+   startGeoWatch();
+ }
+ if(geoWatch)geoWatch.focus=true;
 }
+window.addEventListener('pagehide',stopGeoWatch);
+window.addEventListener('pageshow',startGeoWatch);
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden)stopGeoWatch();
+ else startGeoWatch();
+});
 function formatTime(s){if(!isFinite(s))return'00:00';return`${String(Math.floor(s/60)).padStart(2,'0')}:${String(Math.floor(s%60)).padStart(2,'0')}`}
 function resetAudio(){audio.pause();audio.currentTime=0;audioPlay.classList.remove('playing');audioSeek.value=0;audioCurrent.textContent='00:00'}
 function toggleAudio(){audio.paused?audio.play():audio.pause()}

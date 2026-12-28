@@ -4,6 +4,10 @@
   const VIEW_STORAGE_KEY = new URLSearchParams(location.search).get('mapPilot') === '1' ? 'gm_map_view_pilot_v1' : 'gm_map_view_v1';
   const PIN_SHAPE = { type: 'Rectangle', coordinates: [[-24, -58], [24, 0]] };
   const DOT_SHAPE = { type: 'Rectangle', coordinates: [[-22, -22], [22, 22]] };
+  const LOCATION_OPTIONS = {
+    interactivityModel: 'default#silent', interactiveZIndex: false,
+    openHintOnHover: false, openBalloonOnClick: false,
+  };
 
   function isCoordinate(coord) {
     return Array.isArray(coord) && coord.length === 2
@@ -97,10 +101,10 @@
     return { paths, usesOpenStreetMap };
   }
 
-  function createYandexRouteMap({ container, context, sheet, feedback, dataCredit, onPointSelect, onRoutePoints, loadRouteData, loadMapConfig, onObjectFocus }) {
+  function createYandexRouteMap({ container, context, sheet, feedback, dataCredit, onPointSelect, onRoutePoints, loadRouteData, loadMapConfig, onObjectFocus, onReady }) {
     let api;
     let map;
-    let userMark;
+    let userMark, accuracyCircle;
     let activePointId;
     let route;
     let renderedRoute;
@@ -306,6 +310,7 @@
         });
         showFeedback('');
         scheduleLayout();
+        onReady?.();
       } catch {
         map?.destroy();
         map = null;
@@ -503,6 +508,7 @@
       focusPending = false;
       focusObjectPending = false;
       hideHint();
+      clearUserPosition();
       clearObject();
       if (routeRequest) {
         removeRouteLayer();
@@ -525,21 +531,50 @@
       scheduleLayout();
     }
 
-    function showUserPosition(coord) {
-      if (!map || !isCoordinate(coord)) return;
+    function showUserPosition(coord, radius) {
+      if (!visible || !map || !isCoordinate(coord)) return;
+      if (userMark) {
+        userMark.geometry.setCoordinates(coord);
+      } else {
+        userMark = new api.Placemark(coord, {}, {
+          ...LOCATION_OPTIONS, zIndex: 150,
+          iconLayout: api.templateLayoutFactory.createClass('<span class="map-user-position" aria-hidden="true"></span>'),
+        });
+        map.geoObjects.add(userMark);
+      }
+
+      container.classList.toggle('approximate-location', radius > 0);
+      if (radius > 0) {
+        if (!accuracyCircle) {
+          accuracyCircle = new api.Circle([coord, radius], {}, {
+            ...LOCATION_OPTIONS, zIndex: 1,
+            fillColor: '#352c2917', strokeColor: '#352c2966', strokeWidth: 1,
+          });
+          map.geoObjects.add(accuracyCircle);
+        } else {
+          accuracyCircle.geometry.setCoordinates(coord);
+          accuracyCircle.geometry.setRadius(radius);
+        }
+      } else if (accuracyCircle) {
+        map.geoObjects.remove(accuracyCircle);
+        accuracyCircle = null;
+      }
+    }
+
+    function clearUserPosition() {
       if (userMark) map.geoObjects.remove(userMark);
-      userMark = new api.Placemark(coord, { hintContent: 'Вы здесь' }, {
-        iconLayout: api.templateLayoutFactory.createClass('<div class="route-pin-layout user-layout active"><div class="pin-badge"><span class="num">◎</span></div></div>'),
-        iconShape: PIN_SHAPE,
-        zIndex: 140,
-      });
-      map.geoObjects.add(userMark);
-      if (!visible) return;
+      if (accuracyCircle) map.geoObjects.remove(accuracyCircle);
+      userMark = accuracyCircle = null;
+      container.classList.remove('approximate-location');
+    }
+
+    function focusUserPosition() {
+      if (!visible || !userMark) return;
       viewChange += 1;
       focusPending = false;
       focusObjectPending = false;
       updateViewport();
-      map.setCenter(coord, 15, { useMapMargin: true, duration: 300 });
+      map.setCenter(userMark.geometry.getCoordinates(), 15, { useMapMargin: true, duration: 300 });
     }
 
     const observer = new ResizeObserver(scheduleLayout);
@@ -559,7 +594,7 @@
     container.addEventListener('pointerdown', onUserMove, { passive: true });
     container.addEventListener('wheel', onUserMove, { passive: true });
     window.addEventListener('pagehide', saveMapView);
-    return { show, hide, setRoute, setSelection, focusSelectedPoint, showUserPosition, isReady: () => Boolean(map) };
+    return { show, hide, setRoute, setSelection, focusSelectedPoint, showUserPosition, clearUserPosition, focusUserPosition };
   }
 
   window.createYandexRouteMap = createYandexRouteMap;
