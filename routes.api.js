@@ -40,7 +40,11 @@
       const route = readPublishedRoute(row);
       if (route) published.set(route.id, route);
     }
-    return [...published.values()];
+    const items = [...published.values()];
+    await Promise.all(items.map(async ({ walkGeometry }) => {
+      if (walkGeometry) walkGeometry.version = await walkGeometryVersion(walkGeometry).catch(() => null);
+    }));
+    return items;
   }
 
   function readCoord(point) {

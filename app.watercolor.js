@@ -64,10 +64,11 @@ function readProgressState(){
   };
 }
 const persistedProgress=readProgressState();
+const savedWalks=Object.assign(Object.create(null),persistedProgress.walks);
 let selectedRoute=String(persistedProgress.selectedRoute??'');
 const selectedPoints=Object.assign(Object.create(null),persistedProgress.selectedPoints);
-let passed=new Set(persistedProgress.passed||[]);
-let viewed=new Set(persistedProgress.viewed||[]);
+let passed=new Set(Array.isArray(persistedProgress.passed)?persistedProgress.passed:[]);
+let viewed=new Set(Array.isArray(persistedProgress.viewed)?persistedProgress.viewed:[]);
 const HOME_RETURN_KEY='gm_home_return_v1';
 let homeReturnState=null;
 let routeChoiceExpanded=false,routeDetailOrigin='routes';
@@ -139,15 +140,12 @@ function withPublishedPoints(routeData,points){
 }
 function presentRoute(published,index){
  const geometry=published.walkGeometry;
- const previous=route(published.id);
- const samePath=geometry&&previous?.walkGeometry&&geometry.parts.length===previous.walkGeometry.parts.length&&
-   geometry.parts.every((part,i)=>JSON.stringify(part.path)===JSON.stringify(previous.walkGeometry.parts[i].path));
  const name=normalizeRouteName(published.name);
  const legacyName=name==='прогулка с римским-корсаковым и шаляпиным'?'римский-корсаков — шаляпин':name;
  const local=routePresentation.find(item=>normalizeRouteName(item.name)===legacyName);
  return withPublishedPoints({
    ...published,
-   progress:samePath?previous.progress:geometry&&{ranges:geometry.parts.map(()=>[]),meters:0},
+   progress:restoreWalkProgress(geometry,savedWalks[published.id]),
    number:index+1,
    legacyId:local?.id,
    color:local?.color||'#962e2a',
@@ -170,9 +168,13 @@ async function reloadWalk(signal){
  updateRouteUI();
  return updated;
 }
-function saveState(){
-  const state={version:2,selectedRoute,selectedPoints,passed:[...passed],viewed:[...viewed],updatedAt:Date.now()};
+function saveProgress(){
+  const resumeRoute=yandexScreen.hidden?homeReturnState?.routeId:selectedRoute;
+  const state={version:2,selectedRoute,selectedPoints,passed:[...passed],viewed:[...viewed],walks:savedWalks,resumeRoute,updatedAt:Date.now()};
   try{localStorage.setItem(PROGRESS_STORAGE_KEY,JSON.stringify(state));}catch(error){}
+}
+function saveState(){
+  saveProgress();
   try{
     sessionStorage.setItem('gm_current_route',selectedRoute);
     sessionStorage.setItem('gm_passed_routes',JSON.stringify([...passed]));
@@ -241,6 +243,7 @@ function show(name,source='intro'){
    closePointOverlay(pointStoryOverlay);
    updateRouteUI();
    closeSheet();
+   rememberWalk();
    if(routeMap){
      routeMap.show(route());
      startGeoWatch();
@@ -318,6 +321,7 @@ function selectPoint(id,{keepSheetClosed=false}={}){
  updateRouteUI();
  resetAudio();
  keepSheetClosed?closeSheet():openSheet();
+ rememberWalk();
  routeMap?.focusSelectedPoint();
 }
 
@@ -935,6 +939,10 @@ function receiveUserPosition(watch,{coords,timestamp}){
  if(!r.walkGeometry)return;
  watch.track??={};
  if(advanceWalk(r.progress,r.walkGeometry,watch.track,watch.position.coords,timestamp,accuracy)){
+   if(r.walkGeometry.version){
+     savedWalks[r.id]={version:r.walkGeometry.version,ranges:r.progress.ranges};
+     saveProgress();
+   }
    routeMap.updateWalkProgress();
    updateStepEstimate();
  }
@@ -971,10 +979,14 @@ function locateUser(){
  }
  if(geoWatch)geoWatch.focus=true;
 }
-window.addEventListener('pagehide',stopGeoWatch);
+function pauseWalk(){
+ if(!yandexScreen.hidden)rememberWalk();
+ stopGeoWatch();
+}
+window.addEventListener('pagehide',pauseWalk);
 window.addEventListener('pageshow',startGeoWatch);
 document.addEventListener('visibilitychange',()=>{
- if(document.hidden)stopGeoWatch();
+ if(document.hidden)pauseWalk();
  else startGeoWatch();
 });
 function formatTime(s){if(!isFinite(s))return'00:00';return`${String(Math.floor(s/60)).padStart(2,'0')}:${String(Math.floor(s%60)).padStart(2,'0')}`}
@@ -990,13 +1002,16 @@ function updateRouteReturn(){
  button.hidden=!p;
  if(p)button.querySelector('span').textContent=`Маршрут ${routeNumber(r)} · точка ${r.points.indexOf(p)+1}`;
 }
-function rememberHomeOrigin(){
+function rememberWalk(){
  const p=point();
  if(p){
    homeReturnState={routeId:selectedRoute,pointId:p.id,sheetOpen:!pointSheet.classList.contains('closed')};
    try{sessionStorage.setItem(HOME_RETURN_KEY,JSON.stringify(homeReturnState));}catch(error){}
    updateRouteReturn();
  }
+}
+function rememberHomeOrigin(){
+ rememberWalk();
  show('intro');
 }
 function restoreHomeOrigin(){
@@ -1007,6 +1022,7 @@ function restoreHomeOrigin(){
  show('yandex','intro');if(homeReturnState.sheetOpen)openSheet();
 }
 try{homeReturnState=JSON.parse(sessionStorage.getItem(HOME_RETURN_KEY)||'null');}catch(error){homeReturnState=null;}
+if(!homeReturnState&&persistedProgress.resumeRoute)homeReturnState={routeId:persistedProgress.resumeRoute};
 safeOn('chooseRoute','click',()=>{guideStep=0;renderGuideStep();openContentModal(walkGuideModal)});
 safeOn('goMapFromIntro','click',()=>show('routes'));
 safeOn('retryRouteList','click',()=>void refreshRoutes());

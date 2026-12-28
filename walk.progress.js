@@ -47,6 +47,29 @@ function prepareWalkGeometry(geoJson) {
   return { parts, usesOpenStreetMap };
 }
 
+async function walkGeometryVersion(geometry) {
+  if (!globalThis.crypto?.subtle) return null;
+  const paths = JSON.stringify(geometry.parts.map(part => part.path));
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(paths));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function restoreWalkProgress(geometry, saved) {
+  if (!geometry) return null;
+  const progress = { ranges: geometry.parts.map(() => []), meters: 0 };
+  if (!geometry.version || saved?.version !== geometry.version || !Array.isArray(saved.ranges)) return progress;
+  geometry.parts.forEach((part, index) => {
+    const ranges = saved.ranges[index];
+    if (!Array.isArray(ranges)) return;
+    for (const range of ranges) {
+      if (!Number.isFinite(range?.start) || !Number.isFinite(range.end) ||
+          range.start < 0 || range.end > part.length || range.start >= range.end) continue;
+      coverWalkInterval(progress, index, range.start, range.end);
+    }
+  });
+  return progress;
+}
+
 function* walkProjections(position, geometry) {
   const scale = 111320 * Math.cos(position[0] * Math.PI / 180);
   for (const [part, line] of geometry.parts.entries()) {

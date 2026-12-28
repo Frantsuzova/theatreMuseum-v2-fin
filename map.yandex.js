@@ -164,11 +164,6 @@
       objectButton.textContent = 'Здание · '+meters+' м по прямой ↗';
       objectButton.setAttribute('aria-label','Показать здание, '+meters+' метров от остановки по прямой');
       objectButton.hidden = false;
-      objectLink = new api.Polyline([p.walkCoord,p.coord],{},{
-        strokeColor:'#75644e',strokeWidth:2,strokeOpacity:.92,strokeStyle:'solid',
-        zIndex:100,interactiveZIndex:false,openHintOnHover:false,openBalloonOnClick:false
-      });
-      map.geoObjects.add(objectLink);
       objectMarker = new api.Placemark(p.coord,{},{
         iconLayout:api.templateLayoutFactory.createClass('<span class="map-object-emblem" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9 12 4l9 5M5 10h14M6 11v7m4-7v7m4-7v7m4-7v7M4 19h16"/></svg></span>'),
         iconShape:{type:'Circle',coordinates:[0,0],radius:12},zIndex:145,interactiveZIndex:false,openHintOnHover:false,openBalloonOnClick:false
@@ -178,7 +173,15 @@
     }
 
     function focusObject() {
-      if (!visible || !map || objectDistance(selectedPin()?.point) === null) return;
+      const point = selectedPin()?.point;
+      if (!visible || !map || objectDistance(point) === null) return;
+      if (!objectLink) {
+        objectLink = new api.Polyline([point.walkCoord, point.coord], {}, {
+          strokeColor: '#75644e', strokeWidth: 2, strokeOpacity: .72, strokeStyle: 'dot',
+          zIndex: 100, interactiveZIndex: false, openHintOnHover: false, openBalloonOnClick: false
+        });
+        map.geoObjects.add(objectLink);
+      }
       hideHint();
       onObjectFocus?.();
       takeCameraControl();
