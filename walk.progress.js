@@ -62,3 +62,22 @@ function distanceToWalk(position, geometry) {
   }
   return nearest;
 }
+
+function nearbyStop(points, position, accuracy) {
+  const radius = 35;
+  const scale = 111320 * Math.cos(position[0] * Math.PI / 180);
+  let closest = null;
+  let first = Infinity, second = Infinity;
+  for (const point of points) {
+    const coord = point.walkCoord || point.coord;
+    const meters = Math.hypot((coord[0] - position[0]) * 111195, (coord[1] - position[1]) * scale);
+    if (meters < first) {
+      second = first;
+      first = meters;
+      closest = point;
+    } else if (meters < second) {
+      second = meters;
+    }
+  }
+  return first <= radius && second - first > accuracy ? closest : null;
+}

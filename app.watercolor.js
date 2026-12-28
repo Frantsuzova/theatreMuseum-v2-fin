@@ -176,7 +176,6 @@ function saveState(){
 function markViewed(routeId,pointId){viewed.add(pointKey(routeId,pointId));saveState();}
 function statusForPoint(routeId,pointId){const key=pointKey(routeId,pointId);if(passed.has(key))return'passed';if(viewed.has(key))return'viewed';return'unvisited';}
 function labelForPoint(routeId,pointId){const st=statusForPoint(routeId,pointId);return st==='passed'?'пройдена':st==='viewed'?'просмотрена':'впереди'}
-function exploredCount(){const r=route();return r.points.filter(p=>viewed.has(pointKey(r.id,p.id))||passed.has(pointKey(r.id,p.id))).length}
 function setRouteListStatus(message='',retry=false){
  routeListStatus.textContent=message;
  routeListStatus.hidden=!message;
@@ -329,11 +328,11 @@ function toggleSheet(){pointSheet.classList.contains('closed')?openSheet():close
 function renderDrawerList(){
  const r=route(),activePoint=point();
  if(!drawerList||!activePoint)return;
- const completed=exploredCount();
+ const completed=r.points.filter(p=>passed.has(pointKey(r.id,p.id))).length;
  drawer?.style.setProperty('--active-route-color',r.color);
  drawerRouteChip.style.setProperty('--active-route-color',r.color);drawerRouteChip.innerHTML=`<span>МАРШРУТ <b>${routeNumber(r)}</b></span><strong>${escapeMarkup(r.name)}</strong>`;
- drawerProgressLabel.textContent=`${Math.min(completed,r.points.length)} / ${r.points.length}`;
- drawerProgressLine.style.width=`${Math.min(completed,r.points.length)/r.points.length*100}%`;drawerProgressLine.style.background=r.color;
+ drawerProgressLabel.textContent=`${completed} / ${r.points.length}`;
+ drawerProgressLine.style.width=`${completed/r.points.length*100}%`;drawerProgressLine.style.background=r.color;
  const progressMetaLabel=drawerProgressLabel?.parentElement?.querySelector('span:last-child');if(progressMetaLabel)progressMetaLabel.textContent='точек';
  drawerList.innerHTML=r.points.map((p,index)=>`<button class="route-list-item ${r.colorClass} ${statusForPoint(r.id,p.id)} ${activePoint.id===p.id?'active current-origin':''}" style="--active-route-color:${r.color}" data-point="${escapeMarkup(p.id)}" type="button"><span class="badge">${String(index+1).padStart(2,'0')}</span><span class="title"><strong>${escapeMarkup(p.name)}</strong><small>${escapeMarkup(p.address)}</small></span><span class="status">${labelForPoint(r.id,p.id)}</span></button>`).join('');
  drawerList.querySelectorAll('[data-point]').forEach(btn=>btn.addEventListener('click',()=>{selectPoint(btn.dataset.point);closeDrawer();}));
@@ -857,17 +856,17 @@ function setGeoStatus(message='',error=false){
  geoStatus.hidden=!message;
  geoAction.classList.toggle('error',error);
 }
-function markNearbyPoints(coords){
- const r=route();
- let changed=false;
- for(const p of r.points){
-   const key=pointKey(r.id,p.id);
-   if(!passed.has(key)&&haversine(coords,p.walkCoord||p.coord)<=220){
-     passed.add(key);
-     changed=true;
-   }
- }
- if(changed){saveState();renderDrawerList();updateMapMarkers();}
+function confirmStop(watch,accuracy){
+ const candidate=nearbyStop(route().points,watch.position.coords,accuracy);
+ const previous=watch.candidate;
+ watch.candidate=candidate;
+ if(!candidate||previous!==candidate)return;
+ const key=pointKey(watch.routeId,candidate.id);
+ if(passed.has(key))return;
+ passed.add(key);
+ saveState();
+ renderDrawerList();
+ updateMapMarkers();
 }
 function stopGeoWatch(){
  if(geoWatch){
@@ -882,6 +881,7 @@ function expireUserPosition(watch){
  if(geoWatch!==watch)return;
  watch.pending=false;
  watch.position=null;
+ watch.candidate=null;
  watch.focus=false;
  routeMap.clearUserPosition();
  setGeoStatus('Нет свежих координат. Нажмите ⌖, чтобы повторить.',true);
@@ -902,10 +902,12 @@ function receiveUserPosition(watch,{coords,timestamp}){
  const expiresAt=Math.min(now,timestamp)+GEO_MAX_AGE_MS;
  if(!Number.isFinite(expiresAt)||expiresAt<=now||!Number.isFinite(accuracy)||accuracy<0||
     !Number.isFinite(latitude)||!Number.isFinite(longitude)){
+   watch.candidate=null;
    if(!watch.position)expireUserPosition(watch);
    return;
  }
  if(watch.position&&expiresAt<=watch.position.expiresAt)return;
+ if(watch.position&&watch.position.expiresAt<=now)watch.candidate=null;
 
  const approximate=accuracy>GEO_MAX_ACCURACY_M;
  watch.pending=false;
@@ -914,7 +916,8 @@ function receiveUserPosition(watch,{coords,timestamp}){
  watch.expiry=setTimeout(()=>expireUserPosition(watch),expiresAt-now);
  setGeoStatus(approximate?'Уточняем местоположение…':'');
  renderUserPosition();
- if(!approximate&&watch.position)markNearbyPoints(watch.position.coords);
+ if(approximate||!watch.position)watch.candidate=null;
+ else confirmStop(watch,accuracy);
 }
 function startGeoWatch(){
  if(!routeMap||yandexScreen.hidden||document.hidden||geoWatch?.routeId===selectedRoute)return;
