@@ -78,7 +78,7 @@ const routeMap=window.createYandexRouteMap?.({
  container:$('ymap'), context:$('mapContext'), sheet:pointSheet, feedback:$('mapFeedback'),
  dataCredit:$('mapDataCredit'), onPointSelect:selectPoint, onRetryRoute:reloadWalk,
  loadMapConfig:window.loadMuseumMapConfig,
- onObjectFocus:()=>closeSheet(false),
+ onObjectFocus:()=>closeSheet(),
  onReady:()=>{
    geoAction.disabled=!navigator.geolocation;
    renderUserPosition();
@@ -235,7 +235,7 @@ function show(name,source='intro'){
    closePointOverlay(pointGalleryOverlay);
    closePointOverlay(pointStoryOverlay);
    updateRouteUI();
-   closeSheet(false);
+   closeSheet();
    if(routeMap){
      routeMap.show(route());
      startGeoWatch();
@@ -313,6 +313,7 @@ function selectPoint(id,{keepSheetClosed=false}={}){
  updateRouteUI();
  resetAudio();
  keepSheetClosed?closeSheet():openSheet();
+ routeMap?.focusSelectedPoint();
 }
 
 function changePoint(step,keepSheetClosed=false){const r=route();const next=r?.points[r.points.indexOf(point())+step];if(next)selectPoint(next.id,{keepSheetClosed})}
@@ -322,8 +323,8 @@ function updatePointNavState(){
  ['nextRoute','peekNext'].forEach(id=>{const button=$(id);if(button)button.disabled=p===r.points.at(-1)});
  const counter=$('peekCounter');if(counter)counter.textContent=`Точка ${String(r.points.indexOf(p)+1).padStart(2,'0')} из ${String(r.points.length).padStart(2,'0')}`;
 }
-function openSheet(){$('sheetToggle').setAttribute('aria-label','Свернуть карточку');$('sheetToggle').setAttribute('aria-expanded','true');$('sheetToggle').querySelector('.sheet-toggle-caption').textContent='Свернуть';pointSheet.classList.remove('closed');yandexScreen.classList.add('sheet-open');yandexScreen.classList.remove('sheet-closed');routeMap?.focusSelectedPoint();}
-function closeSheet(focusMap=true){$('sheetToggle').setAttribute('aria-label','Развернуть карточку');$('sheetToggle').setAttribute('aria-expanded','false');$('sheetToggle').querySelector('.sheet-toggle-caption').textContent='Развернуть';pointSheet.classList.add('closed');yandexScreen.classList.add('sheet-closed');yandexScreen.classList.remove('sheet-open');if(focusMap)routeMap?.focusSelectedPoint();}
+function openSheet(){$('sheetToggle').setAttribute('aria-label','Свернуть карточку');$('sheetToggle').setAttribute('aria-expanded','true');$('sheetToggle').querySelector('.sheet-toggle-caption').textContent='Свернуть';pointSheet.classList.remove('closed');yandexScreen.classList.add('sheet-open');yandexScreen.classList.remove('sheet-closed');}
+function closeSheet(){$('sheetToggle').setAttribute('aria-label','Развернуть карточку');$('sheetToggle').setAttribute('aria-expanded','false');$('sheetToggle').querySelector('.sheet-toggle-caption').textContent='Развернуть';pointSheet.classList.add('closed');yandexScreen.classList.add('sheet-closed');yandexScreen.classList.remove('sheet-open');}
 function toggleSheet(){pointSheet.classList.contains('closed')?openSheet():closeSheet()}
 function renderDrawerList(){
  const r=route(),activePoint=point();
@@ -1154,7 +1155,7 @@ routeChoiceList.addEventListener('click',event=>{
 });
 document.querySelectorAll('.museum-event').forEach(event=>event.addEventListener('click',e=>e.preventDefault()));
 audio.addEventListener('play',()=>audioPlay.classList.add('playing'));audio.addEventListener('pause',()=>audioPlay.classList.remove('playing'));audio.addEventListener('loadedmetadata',()=>audioDuration.textContent=formatTime(audio.duration));audio.addEventListener('timeupdate',()=>{audioCurrent.textContent=formatTime(audio.currentTime);if(audio.duration)audioSeek.value=String(audio.currentTime/audio.duration*100)});audioSeek.addEventListener('input',()=>{if(audio.duration)audio.currentTime=Number(audioSeek.value)/100*audio.duration});audioPlay.addEventListener('click',toggleAudio);
-closeSheet(false);
+closeSheet();
 if(homeReturnState)void refreshRoutes();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {

@@ -46,3 +46,19 @@ function prepareWalkGeometry(geoJson) {
     typeof feature?.properties?.attribution === 'string' && /\bOpenStreetMap\b/i.test(feature.properties.attribution));
   return { parts, usesOpenStreetMap };
 }
+
+function distanceToWalk(position, geometry) {
+  const scale = 111320 * Math.cos(position[0] * Math.PI / 180);
+  let nearest = Infinity;
+  for (const part of geometry.parts) {
+    for (const { a, b } of part.segments) {
+      const dx = (b[1] - a[1]) * scale;
+      const dy = (b[0] - a[0]) * 111195;
+      const x = (position[1] - a[1]) * scale;
+      const y = (position[0] - a[0]) * 111195;
+      const t = Math.max(0, Math.min(1, (x * dx + y * dy) / (dx * dx + dy * dy)));
+      nearest = Math.min(nearest, Math.hypot(x - t * dx, y - t * dy));
+    }
+  }
+  return nearest;
+}

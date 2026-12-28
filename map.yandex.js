@@ -1,5 +1,7 @@
 (() => {
   const TIMEOUT_MS = 12000;
+  const FOLLOW_ENTER_M = 100;
+  const FOLLOW_EXIT_M = 150;
   const DEFAULT_COLOR = '#962e2a';
   const VIEW_STORAGE_KEY = 'gm_map_view_v1';
   const PIN_SHAPE = { type: 'Rectangle', coordinates: [[-24, -58], [24, 0]] };
@@ -87,6 +89,10 @@
     let focusPending = false;
     let layoutFrame = null;
     let viewChange = 0;
+    let camera = 'overview';
+    let routeBounds;
+    let overviewPending = false;
+    let userCentered = false;
     let saveViewTimer;
     let objectMarker, objectLink, objectKey = '', focusObjectPending = false;
     let pointerType = '';
@@ -174,7 +180,7 @@
       if (!visible || !map || objectDistance(selectedPin()?.point) === null) return;
       hideHint();
       onObjectFocus?.();
-      viewChange += 1;
+      takeCameraControl();
       focusPending = false;
       focusObjectPending = true;
       scheduleLayout();
@@ -217,7 +223,9 @@
       const bottom = Math.max(0, viewport.bottom - sheetTop);
       const available = Math.max(0, viewport.height - 48);
       const scale = top + bottom > available ? available / (top + bottom) : 1;
-      map.margin.setDefaultMargin([Math.round(top * scale), 0, Math.round(bottom * scale), 0]);
+      const upper = Math.round(top * scale), lower = Math.round(bottom * scale);
+      map.margin.setDefaultMargin([upper, 0, lower, 0]);
+      return { width: viewport.width, height: viewport.height - upper - lower, offset: (upper - lower) / 2 };
     }
 
     function fitRoute(bounds) {
@@ -231,7 +239,7 @@
     }
 
     function saveMapView() {
-      if (!map) return;
+      if (!map || userCentered) return;
       try {
         localStorage.setItem(VIEW_STORAGE_KEY, JSON.stringify({
           center: map.getCenter(),
@@ -401,7 +409,9 @@
     function renderRoute(fit = true) {
       const pointBounds = renderMarkers();
       const lineBounds = renderWalkingRoute();
-      if (fit && !focusPending && !focusObjectPending) fitRoute(lineBounds || pointBounds);
+      routeBounds = lineBounds || pointBounds;
+      overviewPending = fit && camera === 'overview';
+      scheduleLayout();
     }
 
     function scheduleLayout() {
@@ -413,7 +423,7 @@
           void initMap();
           return;
         }
-        updateViewport();
+        const viewport = updateViewport();
         if (route !== renderedRoute) renderRoute();
         if (focusObjectPending) {
           focusObjectPending = false;
@@ -424,7 +434,10 @@
           }
           return;
         }
-        if (!focusPending) return;
+        if (!focusPending) {
+          updateCamera(viewport);
+          return;
+        }
         focusPending = false;
         const pin = selectedPin();
         if (pin) map.setCenter(stopCoord(pin.point), undefined, { useMapMargin: true, duration: 180 });
@@ -444,6 +457,10 @@
 
     function show(nextRoute) {
       const reopening = !visible;
+      if (reopening || route !== nextRoute) {
+        camera = 'overview';
+        overviewPending = true;
+      }
       visible = true;
       mapFailed = false;
       setRoute(nextRoute);
@@ -473,7 +490,7 @@
 
     function focusSelectedPoint() {
       if (!visible) return;
-      viewChange += 1;
+      takeCameraControl();
       focusObjectPending = false;
       focusPending = true;
       scheduleLayout();
@@ -507,6 +524,7 @@
         map.geoObjects.remove(accuracyCircle);
         accuracyCircle = null;
       }
+      scheduleLayout();
     }
 
     function clearUserPosition() {
@@ -516,13 +534,58 @@
       container.classList.remove('approximate-location');
     }
 
+    function takeCameraControl() {
+      camera = 'manual';
+      userCentered = false;
+      overviewPending = false;
+      viewChange += 1;
+      hideHint();
+    }
+
+    function updateCamera(viewport) {
+      if (camera === 'manual') return;
+      if (userMark && !accuracyCircle) {
+        const coord = userMark.geometry.getCoordinates();
+        const meters = route.walkGeometry
+          ? distanceToWalk(coord, route.walkGeometry)
+          : Math.min(...route.points.map(point => distance(coord, stopCoord(point))));
+        const following = camera === 'follow';
+        if (meters <= (following ? FOLLOW_EXIT_M : FOLLOW_ENTER_M)) {
+          camera = 'follow';
+          overviewPending = false;
+          if (following) {
+            const pixel = map.options.get('projection').toGlobalPixels(coord, map.getZoom());
+            const center = map.getGlobalPixelCenter();
+            if (Math.abs(pixel[0] - center[0]) < viewport.width * .28 &&
+                Math.abs(pixel[1] - center[1] - viewport.offset) < viewport.height * .28) return;
+          }
+          userCentered = true;
+          map.setCenter(coord, following ? undefined : Math.max(16, map.getZoom()), { useMapMargin: true });
+          return;
+        }
+        if (following) {
+          camera = 'overview';
+          overviewPending = true;
+        }
+      }
+      if (overviewPending) {
+        overviewPending = false;
+        userCentered = false;
+        fitRoute(routeBounds);
+      }
+    }
+
     function focusUserPosition() {
       if (!visible || !userMark) return;
       viewChange += 1;
+      camera = 'overview';
+      overviewPending = false;
+      userCentered = true;
       focusPending = false;
       focusObjectPending = false;
       updateViewport();
-      map.setCenter(userMark.geometry.getCoordinates(), 15, { useMapMargin: true, duration: 300 });
+      map.setCenter(userMark.geometry.getCoordinates(), Math.max(16, map.getZoom()), { useMapMargin: true });
+      scheduleLayout();
     }
 
     const observer = new ResizeObserver(scheduleLayout);
@@ -538,9 +601,11 @@
     container.addEventListener('pointerdown',notePointer,{passive:true,capture:true});
     container.addEventListener('pointerleave',hideHint);
     container.addEventListener('pointercancel',hideHint);
-    const onUserMove = () => { viewChange += 1; hideHint(); };
-    container.addEventListener('pointerdown', onUserMove, { passive: true });
-    container.addEventListener('wheel', onUserMove, { passive: true });
+    container.addEventListener('pointermove', event => {
+      if (event.buttons && camera !== 'manual') takeCameraControl();
+    }, { passive: true, capture: true });
+    container.addEventListener('touchmove', takeCameraControl, { passive: true, capture: true });
+    container.addEventListener('wheel', takeCameraControl, { passive: true });
     window.addEventListener('pagehide', saveMapView);
     return { show, hide, setRoute, setSelection, focusSelectedPoint, showUserPosition, clearUserPosition, focusUserPosition };
   }
