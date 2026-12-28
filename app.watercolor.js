@@ -2,6 +2,8 @@
 const $ = (id) => document.getElementById(id);
 const introScreen=$('introScreen'), prologueScreen=$('prologueScreen'), routesScreen=$('routesScreen'), yandexScreen=$('yandexScreen');
 const routeTitle=$('routeTitle'), routeText=$('routeText'), mapPointTitle=$('mapPointTitle'), mapPointAddress=$('mapPointAddress'), pointCounter=$('pointCounter'), mapPointText=$('mapPointText');
+const routeChoiceList=$('routeChoiceList'), routeListStatus=$('routeListStatus'), retryRouteList=$('retryRouteList');
+const routeSelectDetail=document.querySelector('.route-select-detail');
 const pointSheet=$('pointSheet'), sheetPeek=$('sheetPeek'), peekRouteText=$('peekRouteText'), peekPointPin=$('peekPointPin'), peekPointNum=$('peekPointNum'), geoAction=$('geoAction');
 const audio=$('routeAudio'), audioPlay=$('audioPlay'), audioSeek=$('audioSeek'), audioCurrent=$('audioCurrent'), audioDuration=$('audioDuration');
 const drawer=$('routeDrawer'), drawerList=$('drawerRouteList'), drawerRouteChip=$('drawerRouteChip'), drawerProgressLine=$('drawerProgressLine'), drawerProgressLabel=$('drawerProgressLabel');
@@ -16,14 +18,13 @@ const posterFilterButtons=[...document.querySelectorAll('.poster-filter-chip')];
 const museumEvents=[...document.querySelectorAll('.museum-event')];
 const prologueMenuBottomHint=$('prologueMenuBottomHint');
 const pointLorem='История этой точки готовится. Посмотрите адрес и продолжайте прогулку; полный рассказ появится здесь после подготовки материалов.';
-const routeLorem='<p>Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.</p><p>Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.</p>';
 const DIRECTION_PHOTOS=[{"src": "./assets/direction-new-building.jpg", "alt": "Здание Дирекции. Рисунок для «Ежегодника Императорских театров»", "text": "Здание Дирекции. Рисунок для «Ежегодника Императорских театров»"}, {"src": "./assets/direction-new-office.jpg", "alt": "Кабинет В. А. Теляковского в Дирекции", "text": "Кабинет В. А. Теляковского в Дирекции"}, {"src": "./assets/direction-new-apartment.jpg", "alt": "Служебная квартира В. А. Теляковского в Дирекции", "text": "Служебная квартира В. А. Теляковского в Дирекции"}, {"src": "./assets/direction-new-wardrobe.jpg", "alt": "Главный гардероб петербургских императорских театров", "text": "Главный гардероб петербургских императорских театров"}, {"src": "./assets/direction-new-library.jpg", "alt": "Центральная библиотека Дирекции", "text": "Центральная библиотека Дирекции"}, {"src": "./assets/direction-new-rules.jpg", "alt": "Объявление от Дирекции о правилах поведения во время представления", "text": "Объявление от Дирекции о правилах поведения во время представления"}];
-const routes=[
- {id:1,colorClass:'c1',color:'#962e2a',name:'Римский-Корсаков — Шаляпин',title:'01. Римский-Корсаков — Шаляпин',shortTitle:'Римский-Корсаков — Шаляпин',blurb:'Маршрут о творческом взаимопонимании, раннем узнавании таланта и прогулке, в которой разговор продолжается на ходу.',longText:routeLorem,points:[
-   {id:1,name:'Музей-квартира Н. А. Римского-Корсакова',address:'Загородный проспект, 28',coord:[59.924734,30.340715]},
-   {id:2,name:'Театральный музей',address:'площадь Островского, 6',coord:[59.931168,30.336552]}
+const routePresentation=[
+ {id:1,colorClass:'c1',color:'#962e2a',name:'Римский-Корсаков — Шаляпин',points:[
+   {id:1,coord:[59.924734,30.340715]},
+   {id:2,coord:[59.931168,30.336552]}
  ]},
- {id:2,colorClass:'c2',color:'#962e2a',name:'Прогулка с Дягилевым',title:'02. Прогулка с Дягилевым',shortTitle:'Прогулка с Дягилевым',blurb:'Санкт-Петербург. Лето 1901 года\n\nПроменад от бывшей Дирекции Императорских театров к Шереметевскому дворцу в компании Сергея Дягилева, Александра Бенуа и Федора Шаляпина.',contextParagraphs:["Санкт-Петербург. Лето 1901 года","Вас ждет погружение в художественный мир 1900-х годов полный интриг, конфликтов и творческих прорывов, которые определили развитие искусства в XX веке. Узнайте тайны закулисья на прогулке в компании Сергея Дягилева, Александра Бенуа и Федора Шаляпина, только что вернувшегося с триумфальных гастролей в Милане."],longText:routeLorem,points:[
+ {id:2,colorClass:'c2',color:'#962e2a',name:'Прогулка с Дягилевым',points:[
    {"id":1,"images":DIRECTION_PHOTOS,"name":"Дирекция Императорских театров","currentName":"Театральный музей","address":"ул. Зодчего Росси, д. 2, литера А (вход со стороны пл. Островского)","coord":[59.931116,30.336649],"summary":"Тут вершилась история русского театра, а сегодня представлены уникальные театральные артефакты…","story":{"history":["История учреждения, управляющего всеми императорскими театрами России началась в 1766 году, когда Екатерина II своим приказом утверждает в столице Дирекцию придворных театров.","Здание на площади Островского, где с 1836 по 1917 годы располагалась Дирекция — эталон русского классицизма, часть ансамбля Новой Театральной улицы, позже получившей название в честь своего создателя — Карла Росси.","Изначально здание строили как доходный дом Департамента уделов Министерства императорского двора. В 1836 году здание было выкуплено Дирекцией, начались работы по частичной перепланировке и изменению отделки фасадов под руководством архитектора Альберта Кавоса. После завершения работ часть помещений заняло театральное училище (ныне Академия Русского балета имени А. Я. Вагановой).","В 1917 году Российская империя прекратила свое существование, а вместе с ней и Дирекция Императорских театров. 16 мая 1921 года в ее стенах открыл свои двери Театральный музей."],"quote":"В приёмной у директора Императорских театров, князя Волконского, висела огромная картина Айвазовского — «Буря». Сам князь говорил, что она как нельзя лучше передавала обстановку в его ведомстве.","fact":["Театральная улица (ныне улица Зодчего Росси) уникальна своим точным следованием античным канонам — её ширина равна высоте зданий её образующих (22 метра), а длина ровно в десять раз больше — 220 метров. Таким образом, улица Зодчего Росси является самой симметричной в мире."],"context":[],"credit":"","contextDraft":false}},
    {"id":2,"name":"Императорская публичная библиотека","currentName":"Российская национальная библиотека","address":"площадь Островского, 1/3","coord":[59.933492,30.335604],"summary":"Первая общедоступная государственная библиотека России, основанная в 1795 году…","images":[{"src":"./assets/point-photo-pending.png","alt":"Историческое фото библиотеки здание Росси","text":"Историческое фото библиотеки здание Росси"},{"src":"./assets/point-photo-pending.png","alt":"Историческое фото библиотеки здание, построенное Воротиловым в 1901 году, как раз в момент действия","text":"Историческое фото библиотеки здание, построенное Воротиловым в 1901 году, как раз в момент действия"},{"src":"./assets/point-photo-pending.png","alt":"Бюст Стасова в библиотеке","text":"Бюст Стасова в библиотеке"},{"src":"./assets/point-photo-pending.png","alt":"Портрет Ф. И. Шаляпин в роли Мефистофеля (опера Бойто)","text":"Портрет Ф. И. Шаляпин в роли Мефистофеля (опера Бойто)"},{"src":"./assets/point-photo-pending.png","alt":"Портрет Ф. И. Шаляпин в роли Бориса Годунова (опера «Борис Годунов» в постановке Большого театра в Москве)","text":"Портрет Ф. И. Шаляпин в роли Бориса Годунова (опера «Борис Годунов» в постановке Большого театра в Москве)"}],"story":{"history":["В 1795 году указом Екатерины II был одобрен проект строительства здания Императорской Публичной библиотеки. Из‑за смерти императрицы строительство затянулось почти на 20 лет. Торжественное открытие, отложенное из‑за войны с Наполеоном, состоялось 14 января 1814 года.","Сегодня главное здание Библиотеки воспринимается как единое строение, но это четыре самостоятельных корпуса, которые возводились разными архитекторами в течение более чем столетия.","Первый корпус библиотеки был построен по проекту Е. Т. Соколова на углу Невского проспекта и Садовой улицы. Позднее по проекту К. И. Росси было возведено новое библиотечное здание, фасадом выходящее на площадь Островского. В 1862 году был открыт библиотечный корпус по проекту архитектора В. И. Собольщикова с читальным залом на 250 мест. А уже в 1901 году по проекту Е. С. Воротилова открылось новое здание библиотеки с читальным залом на 400 мест — невиданно масштабное решение для того времени."],"quote":"Шаляпин: Стасов ещё года два назад говорил мне: «За границу ехать надо обязательно!» Говорит: «У них ни „Псковитянки“, ни „Бориса Годунова“ нет. Но вы им Грозного покажите — они всё поймут». И ведь поняли!","fact":["Приглядитесь: между колоннами фасада, обращённого к площади Островского, размещены статуи античных мыслителей, поэтов и учёных — среди них Гомер, Платон, Евклид, Гиппократ и Цицерон."],"context":["На рубеже веков библиотека была важной частью живой интеллектуальной среды Петербурга. С её историей связаны имена двух людей из художественного круга Дягилева.","Выдающийся художественный и музыкальный критик Владимир Стасов, извечный оппонент великого импресарио, посвятил библиотеке почти полвека. Он руководил отделением искусств и технологии, организовывал выставки, консультировал художников и музыкантов.","Дмитрий Философов — русский публицист, один из основателей журнала «Мир искусства», двоюродный брат Дягилева, — возглавлял юридическое отделение библиотеки в 1898–1905 годах."],"credit":"","contextDraft":false}},
    {"id":3,"name":"Концертный зал Дворянского собрания","currentName":"Большой зал Филармонии","address":"Михайловская ул. 2/9","coord":[59.936138,30.331758],"summary":"Здесь блистали Лист и Вагнер, звучали премьеры русских композиторов, а балы сменялись маскарадами…","images":[{"src":"./assets/point-photo-pending.png","alt":"Исторические фото самого здания (фасад, вид улицы)","text":"Исторические фото самого здания (фасад, вид улицы)"},{"src":"./assets/point-photo-pending.png","alt":"Историческое фото концертного зала","text":"Историческое фото концертного зала"},{"src":"./assets/point-photo-pending.png","alt":"Портрет Р. Вагнера","text":"Портрет Р. Вагнера"},{"src":"./assets/point-photo-pending.png","alt":"Портрет Ф. Листа","text":"Портрет Ф. Листа"},{"src":"./assets/point-photo-pending.png","alt":"Фото афиши/программки","text":"Фото афиши/программки"},{"src":"./assets/point-photo-pending.png","alt":"Фото Шаляпина 1894-1895 годов","text":"Фото Шаляпина 1894-1895 годов"},{"src":"./assets/point-photo-pending.png","alt":"Фото Шаляпин «Дубинушка»","text":"Фото Шаляпин «Дубинушка»"}],"story":{"history":["Дворянское собрание возникло в Петербурге в конце XVIII века как сословное объединение. Здесь решали общественные вопросы, устраивали деловые встречи, балы, маскарады и благотворительные вечера. В 1839 году собрание получило собственное здание на Михайловской площади.","Архитектурный проект принадлежал Полю Жако, а фасад, обращённый к Михайловской площади, был разработан К. И. Росси как часть единого ансамбля площади и Михайловского дворца. Главным пространством стал трёхсветный Белоколонный зал, рассчитанный более чем на 1500 человек.","После 1917 года, вместе с ликвидацией всех сословий, было ликвидировано и Дворянское собрание. В 1921 году в здании разместилась Петроградская филармония. Именно здесь 9 августа 1942 года в блокадном городе состоялась премьера Седьмой симфонии Д. Шостаковича."],"quote":"Шаляпин: «Когда я вышел на эстраду Дворянского собрания, я был поражен величественным видом зала, его колоннами и массой публики. Сердца коснулся страх, тотчас же сменившийся радостью. Я запел с большим подъемом...»","fact":["Европейские композиторы потрясали петербургскую публику не только своей музыкой, но и манерой выступления. Так, Ференц Лист превратил концерт в Дворянском собрании в настоящее шоу, играя на двух роялях, переходя от одного к другому, чтобы публика могла видеть его руки и лицо. А Рихард Вагнер, выйдя на сцену, поверг всех в шок, встав лицом к оркестру, а к зрителям — спиной. Вскоре так стали поступать и другие дирижёры."],"context":["Концертный зал Дворянского собрания стал одним из главных музыкальных центров столицы. Здесь выступали многие выдающиеся музыканты; были среди них и европейские звёзды: Ференц Лист, Гектор Берлиоз и обожаемый Александром Бенуа и Сергеем Дягилевым Рихард Вагнер.","История этого концертного зала тесно связана и с именем Фёдора Шаляпина: он выступал тут не раз, и его последний концерт в России состоялся 29 июня 1922 года именно здесь, в Большом зале Петроградской филармонии."],"credit":"","contextDraft":false}},
@@ -31,13 +32,13 @@ const routes=[
    {"id":6,"name":"Доходный дом П. А. Фокина","currentName":"жилой дом","address":"наб. реки Фонтанки, 5/2","coord":[59.937634,30.342467],"summary":"Доходный дом, облюбованный петербургской богемой…","images":[{"src":"./assets/point-photo-pending.png","alt":"Фото Леонтий Бенуа","text":"Фото Леонтий Бенуа — Автор перестройки здания в 1900м году [Рабочая подпись: требуется подтверждение.]"},{"src":"./assets/point-photo-pending.png","alt":"Фото Мамонт Дальский","text":"Фото Мамонт Дальский — Актер Александринского театра, друг и учитель Шаляпина, сыграл огромную роль в становлении его драматического таланта, жил здесь [Рабочая подпись: требуется подтверждение.]"},{"src":"./assets/point-photo-pending.png","alt":"Фото Леонид Собинов","text":"Фото Леонид Собинов — Друг и коллега Ф. Шаляпина, легендарный оперный тенор, солист Императорских театров [Рабочая подпись: требуется подтверждение.]"}],"story":{"history":["Доходный дом, построенный в 1898–1899 годах для коммерции советника Петра Николаевича Фокина, связывают с двумя архитекторами: Леонтием Бенуа, младшим братом Александра Бенуа, и Михаилом Еремеевым. Здание стало выразительным примером петербургской эклектики конца XIX века: в его облике соединяются мотивы разных исторических эпох, а угловые эркеры, башенки и сложный силуэт делают его одним из самых заметных на набережной Фонтанки.","Фасад особенно интересен деталями, напоминающими архитектуру Северного Возрождения. Вместо строгой симметрии — здесь выступающие объёмы, разнообразные завершения и пластичная игра света и тени.","Леонтий Бенуа был одним из крупнейших представителей архитектурного историзма в Петербурге. Среди его наиболее известных работ — выставочный корпус Русского музея, который позднее получил название корпуса Бенуа."],"quote":"Шаляпин: «Беседуя с Дальским, я не раз говорил ему, что искусство, которому я служу, непонятно мне, не удовлетворяет меня. Я жалел, что не играю в драме, потому что, мне кажется, пение не может выразить так много, как живое слово»","fact":["Владелец здания, Пётр Фокин, разбогател не на недвижимости, а на изготовлении «офицерских вещей» — прежде всего форменного обмундирования и головных уборов. «Фокинские» фуражки, шившиеся исключительно на заказ, стали эталоном стиля в гвардейской кавалерии. В 1881 году предприниматель стал официальным поставщиком Двора императора Александра III."],"context":["В начале XX века в этом доме жили два заметных представителя театрального Петербурга.","Оперный тенор, солист Большого и Мариинского театров, Леонид Собинов. За исключительную музыкальность и выразительность голоса его называли «Орфеем русской сцены».","Знаменитый трагик Мамонт Дальский, десять лет блиставший на сцене Александринского театра. Дальский стал прототипом одного из персонажей романа А. Толстого «Хождение по мукам». Устами одного из героев романа автор называет Дальского «гением» и «великим дерзателем».","Оба были связаны с Фёдором Шаляпиным: Дальский был его старшим товарищем, сыгравшим важную роль в формировании его драматического таланта, а Собинов принадлежал к числу коллег, с которыми Шаляпин часто выступал вместе."],"credit":"","contextDraft":false}},
    {"id":7,"name":"Шереметевский дворец","currentName":"Шереметевский дворец — Музей музыки","address":"наб. реки Фонтанки, 34","coord":[59.936489,30.344605],"summary":"Шереметевский дворец хранит историю древнего рода и лучшую в России коллекцию музыкальных инструментов со всего света…","images":[{"src":"./assets/point-photo-pending.png","alt":"дом Дягилева (наб. Фонтанки, 11)","text":"дом Дягилева (наб. Фонтанки, 11)"}],"story":{"history":["Шереметевский дворец на протяжении двух веков был резиденцией пяти поколений графского рода Шереметевых. В 1712 году Пётр I пожаловал участок земли на берегу Безымянного Ерика (ныне река Фонтанка) своему сподвижнику — фельдмаршалу Борису Петровичу Шереметеву.","Масштабное обустройство усадьбы началось уже при наследнике фельдмаршала — Петре Борисовиче. Архитектором главного усадебного дома стал С. И. Чевакинский. В создании интерьеров и усадебных построек на протяжении нескольких веков участвовали именитейшие архитекторы: Ф. С. Аргунов, И. Д. Старов, Х. Мейер, Д. Квадри, Н. Л. Бенуа, А. К. Серебряков и другие.","В 1917 году дворец национализировали. В разные годы здесь размещались: Музей дворянского быта, Дом занимательной науки, Институт Арктики и Антарктики и жилые квартиры. С 1990 года Шереметевский дворец — один из филиалов Санкт‑Петербургского музея театрального и музыкального искусства с крупнейшим в России собранием музыкальных инструментов."],"quote":"Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.","fact":["С 1823 по 1828 год в Шереметевском дворце жил и работал художник О. Д. Кипренский. Граф Д. Н. Шереметев был известным ценителем искусства и другом художника.","Здесь в 1827 году Кипренский написал один из самых известных портретов А. С. Пушкина. Заказчиком выступил близкий друг поэта — Антон Дельвиг. Поэт откликнулся на работу строками: «Себя, как в зеркале, я вижу, но это зеркало мне льстит». После смерти друга Пушкин выкупил портрет у его вдовы и повесил в своём кабинете на Мойке, 12. В 1916 году внук писателя продал работу Третьяковской галерее."],"context":["Дворец, известный также как Фонтанный дом, был одним из великосветских центров Петербурга, местом встреч выдающихся музыкантов, деятелей культуры и науки. В гостиных дворца выступали Глинка, Лист, Берлиоз, Шуберт. На музыкальных вечерах бывали и члены императорской семьи, что делало их значимыми событиями для всей столицы.","В 1908 году Шереметевский манеж и конюшенный флигель усадьбы переоборудовали в театр по проекту инженера А. А. Максимова. Здесь ставили свои экспериментальные постановки Вс. Мейерхольд, Н. Евреинов, М. Фокин, М. Кузмин. С театром активно сотрудничали художники «Мира искусства»: Л. Бакст, И. Билибин, Б. Кустодиев."],"credit":"Рабочая цитата: текст готовится","contextDraft":true}}
  ]},
- {id:3,colorClass:'c3',color:'#962e2a',name:'Фонтанный дом',title:'03. Фонтанный дом',shortTitle:'Фонтанный дом',blurb:'Маршрут о Фонтанном доме, памяти музыкального салона и дружеской встрече, из которой рождается разговор о прошлом.',longText:routeLorem,points:[
-   {id:1,name:'Шереметевский дворец',currentName:'Музей музыки',address:'набережная реки Фонтанки, 34',coord:[59.936471,30.345486]},
-   {id:2,name:'Музей-квартира семьи актёров Самойловых',address:'Стремянная улица, 8',coord:[59.931265,30.350453]}
+ {id:3,colorClass:'c3',color:'#962e2a',name:'Фонтанный дом',points:[
+   {id:1,currentName:'Музей музыки',coord:[59.936471,30.345486]},
+   {id:2,coord:[59.931265,30.350453]}
  ]},
- {id:4,colorClass:'c4',color:'#962e2a',name:'Репин — Серов',title:'04. Репин — Серов',shortTitle:'Репин — Серов',blurb:'Маршрут о преемственности, художественном взгляде двух поколений и движении между памятью и ожиданием нового.',longText:routeLorem,points:[
-   {id:1,name:'Музей-квартира семьи актёров Самойловых',address:'Стремянная улица, 8',coord:[59.931265,30.350453]},
-   {id:2,name:'Музей-квартира Н. А. Римского-Корсакова',address:'Загородный проспект, 28',coord:[59.924734,30.340715]}
+ {id:4,colorClass:'c4',color:'#962e2a',name:'Репин — Серов',points:[
+   {id:1,coord:[59.931265,30.350453]},
+   {id:2,coord:[59.924734,30.340715]}
  ]}
 ];
 const landmarks=[
@@ -45,37 +46,34 @@ const landmarks=[
  {title:'Собор Владимирской иконы Божией Матери',coord:[59.928181,30.348258],img:'./assets/vladimir.svg'},
  {title:'Аничков мост',coord:[59.933203,30.343375],img:'./assets/anichkov.svg'}
 ];
-const mapPilot=new URLSearchParams(location.search).get('mapPilot')==='1';
-const demoPassed=mapPilot&&new URLSearchParams(location.search).get('demoPassed')==='1';
-const PROGRESS_STORAGE_KEY=mapPilot?'gm_progress_map_pilot_v1':'gm_progress_v2';
+const PROGRESS_STORAGE_KEY='gm_progress_v2';
 function readProgressState(){
   try{
     const saved=JSON.parse(localStorage.getItem(PROGRESS_STORAGE_KEY)||'null');
     if(saved && saved.version===2) return saved;
   }catch(error){}
-  if(mapPilot)return {version:2,selectedRoute:1,selectedPoints:{1:1,2:1,3:1,4:1},passed:[],viewed:[],updatedAt:Date.now()};
-  const legacyVisited=JSON.parse(sessionStorage.getItem('gm_visited_routes')||'[]');
-  const legacyPassed=JSON.parse(sessionStorage.getItem('gm_passed_routes')||'[]');
-  const legacyViewed=JSON.parse(sessionStorage.getItem('gm_viewed_routes')||'[]');
+  let lastRoute='';
+  try{lastRoute=sessionStorage.getItem('gm_current_route')||'';}catch(error){}
   return {
     version:2,
-    selectedRoute:Number(sessionStorage.getItem('gm_current_route')||1),
-    selectedPoints:{1:1,2:1,3:1,4:1},
+    selectedRoute:lastRoute,
+    selectedPoints:{},
     passed:[],
     viewed:[],
     updatedAt:Date.now()
   };
 }
 const persistedProgress=readProgressState();
-let selectedRoute=Number(persistedProgress.selectedRoute||1);
-let selectedPoints={1:1,2:1,3:1,4:1,...(persistedProgress.selectedPoints||{})};
+let selectedRoute=String(persistedProgress.selectedRoute??'');
+const selectedPoints=Object.assign(Object.create(null),persistedProgress.selectedPoints);
 let passed=new Set(persistedProgress.passed||[]);
 let viewed=new Set(persistedProgress.viewed||[]);
-const HOME_RETURN_KEY=mapPilot?'gm_home_return_map_pilot_v1':'gm_home_return_v1';
+const HOME_RETURN_KEY='gm_home_return_v1';
 let homeReturnState=null;
 let routeChoiceExpanded=false,routeDetailOrigin='routes';
 let mapSource='intro', routeListOrigin='intro';
-const routesWithPublishedPoints=new Map();
+let routes=[];
+let loadingRoutes=false;
 const routeMap=window.createYandexRouteMap?.({
  container:$('ymap'), context:$('mapContext'), sheet:pointSheet, feedback:$('mapFeedback'),
  dataCredit:$('mapDataCredit'), onPointSelect:selectPoint, onRoutePoints:applyPublishedPoints,
@@ -97,75 +95,131 @@ const galleryCounter=$('galleryCounter');
 const galleryScrollHint=document.querySelector('.camera-gallery-scroll-hint');
 const galleryViewfinder=$('galleryViewfinder'), galleryFullscreen=$('galleryFullscreen'), galleryFullscreenToggle=$('galleryFullscreenToggle'), galleryFullscreenImage=$('galleryFullscreenImage'), galleryFullscreenTitle=$('galleryFullscreenTitle'), galleryFullscreenText=$('galleryFullscreenText');
 const galleryState={items:[],activeIndex:0,isSwitching:false,isExpanded:false};
-function route(id=selectedRoute){
- const local=routes.find(item=>item.id===id)||routes[0];
- return routesWithPublishedPoints.get(local.id)||local;
-}
-function findPoint(routeData,id){return routeData.points.find(item=>String(item.id)===String(id))}
-function point(){const r=route();return findPoint(r,selectedPoints[r.id])||r.points[0]}
-function pointKey(routeId,pointId){return `${Number(routeId)}:${pointId}`}
+function route(id=selectedRoute){return routes.find(item=>item.id===id)}
+function savedRoute(id){return route(String(id))||routes.find(item=>item.legacyId!=null&&String(item.legacyId)===String(id))}
+function routeNumber(routeData){return String(routeData.number).padStart(2,'0')}
+function findPoint(routeData,id){return routeData?.points.find(item=>String(item.id)===String(id))}
+function point(){const r=route();return r&&(findPoint(r,selectedPoints[r.id])||r.points[0])}
+function pointKey(routeId,pointId){return `${routeId}:${pointId}`}
 function escapeMarkup(value){
  return String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 }
-function applyPublishedPoints(id,points){
- const local=routes.find(item=>item.id===id);
- if(!local||selectedRoute!==id)return null;
-
+function normalizeRouteName(name){return name.normalize('NFC').trim().replace(/\s+/g,' ').toLocaleLowerCase('ru-RU');}
+function withPublishedPoints(routeData,points){
+ const {id,legacyId}=routeData;
+ const localPoints=routePresentation.find(item=>item.id===legacyId)?.points||[];
  const migratedIds=new Map();
  const closeEnough=(first,second)=>haversine(first.coord,second.coord)<=35;
  const enriched=points.map(published=>{
-   const matches=local.points.filter(item=>closeEnough(item,published));
+   const matches=localPoints.filter(item=>closeEnough(item,published));
    const legacy=matches.length===1&&points.filter(item=>closeEnough(matches[0],item)).length===1?matches[0]:null;
    if(legacy)migratedIds.set(String(legacy.id),published.id);
+   if(legacyId!=null){
+     const keys=[pointKey(legacyId,published.id)];
+     if(legacy) keys.push(pointKey(legacyId,legacy.id));
+     const key=pointKey(id,published.id);
+     if(keys.some(previous=>passed.has(previous))) passed.add(key);
+     if(keys.some(previous=>viewed.has(previous))) viewed.add(key);
+   }
    return {
-     ...legacy,
      ...published,
      currentName:published.currentName||legacy?.currentName,
      summary:published.summary||legacy?.summary,
-     audio:legacy?legacy.audio:'',
+     audio:legacy?.audio||'',
+     story:legacy?.story,
+     images:legacy?.images,
    };
  });
-
- const updated={...local,points:enriched};
- routesWithPublishedPoints.set(id,updated);
- for(const [oldId,newId] of migratedIds){
-   if(passed.has(pointKey(id,oldId)))passed.add(pointKey(id,newId));
-   if(viewed.has(pointKey(id,oldId)))viewed.add(pointKey(id,newId));
+ const updated={...routeData,points:enriched};
+ if(enriched.length){
+   const selected=selectedPoints[id]??selectedPoints[legacyId];
+   selectedPoints[id]=findPoint(updated,selected)?.id??migratedIds.get(String(selected))??enriched[0].id;
  }
- const selected=selectedPoints[id];
- selectedPoints[id]=findPoint(updated,selected)?.id??migratedIds.get(String(selected))??enriched[0].id;
+ return updated;
+}
+function presentRoute(published,index){
+ const name=normalizeRouteName(published.name);
+ const legacyName=name==='прогулка с римским-корсаковым и шаляпиным'?'римский-корсаков — шаляпин':name;
+ const local=routePresentation.find(item=>normalizeRouteName(item.name)===legacyName);
+ return withPublishedPoints({
+   ...published,
+   number:index+1,
+   legacyId:local?.id,
+   color:local?.color||'#962e2a',
+   colorClass:local?.colorClass||'c1',
+   blurb:published.summary||published.intro,
+ },published.points||[]);
+}
+function applyPublishedPoints(id,points){
+ const current=route(id);
+ if(!current||selectedRoute!==id)return null;
+ const updated=withPublishedPoints(current,points);
+ routes=routes.map(item=>item.id===id?updated:item);
  markViewed(id,selectedPoints[id]);
  if(pointStoryOverlay?.classList.contains('open'))pointStoryScroll?.removeAttribute('data-point-key');
  updateRouteUI();
  return updated;
 }
-viewed.add(pointKey(selectedRoute,point().id));
 function saveState(){
   const state={version:2,selectedRoute,selectedPoints,passed:[...passed],viewed:[...viewed],updatedAt:Date.now()};
   try{localStorage.setItem(PROGRESS_STORAGE_KEY,JSON.stringify(state));}catch(error){}
-  if(mapPilot)return;
-  sessionStorage.setItem('gm_current_route',String(selectedRoute));
-  sessionStorage.setItem('gm_passed_routes',JSON.stringify([...passed]));
-  sessionStorage.setItem('gm_viewed_routes',JSON.stringify([...viewed]));
+  try{
+    sessionStorage.setItem('gm_current_route',selectedRoute);
+    sessionStorage.setItem('gm_passed_routes',JSON.stringify([...passed]));
+    sessionStorage.setItem('gm_viewed_routes',JSON.stringify([...viewed]));
+  }catch(error){}
 }
 function markViewed(routeId,pointId){viewed.add(pointKey(routeId,pointId));saveState();}
 function statusForPoint(routeId,pointId){const key=pointKey(routeId,pointId);if(passed.has(key))return'passed';if(viewed.has(key))return'viewed';return'unvisited';}
 function labelForPoint(routeId,pointId){const st=statusForPoint(routeId,pointId);return st==='passed'?'пройдена':st==='viewed'?'просмотрена':'впереди'}
 function exploredCount(){const r=route();return r.points.filter(p=>viewed.has(pointKey(r.id,p.id))||passed.has(pointKey(r.id,p.id))).length}
+function setRouteListStatus(message='',retry=false){
+ routeListStatus.textContent=message;
+ routeListStatus.hidden=!message;
+ retryRouteList.hidden=!retry;
+}
+function renderRouteChoices(items){
+ routeSelectDetail.hidden=true;
+ if(routeSelectDetail.parentElement===routeChoiceList)routeChoiceList.after(routeSelectDetail);
+ routeChoiceList.innerHTML=items.map(r=>`<button class="route-choice" data-route="${escapeMarkup(r.id)}" type="button" aria-expanded="false"><span class="route-choice-badge ${r.colorClass}">${routeNumber(r)}</span><span class="route-choice-text"><em>${escapeMarkup(r.name)}</em>${r.blurb?`<span class="route-choice-hook">${escapeMarkup(r.blurb)}</span>`:''}</span></button>`).join('');
+}
+async function refreshRoutes(){
+ if(loadingRoutes)return;
+ loadingRoutes=true;
+ const controller=new AbortController();
+ const timeout=setTimeout(()=>controller.abort(),12000);
+ renderRouteChoices([]);
+ setRouteListStatus('Загружаем маршруты…');
+ try{
+   const published=await window.loadMuseumRoutes(controller.signal);
+   if(!yandexScreen.hidden)return;
+   routes=published.map(presentRoute);
+   selectedRoute=savedRoute(selectedRoute)?.id??routes[0]?.id??selectedRoute;
+   renderRouteChoices(routes);
+   updateRouteUI();
+   updateRouteReturn();
+   setRouteListStatus(routes.length?'':'Пока нет опубликованных маршрутов.',!routes.length);
+ }catch{
+   setRouteListStatus('Не удалось загрузить маршруты.',true);
+ }finally{
+   clearTimeout(timeout);
+   loadingRoutes=false;
+ }
+}
 function show(name,source='intro'){
+ if(name==='yandex'&&!point())name='routes';
  document.body.classList.toggle('walk-wide',name==='yandex');
  if(name==='intro')requestAnimationFrame(fitCurtainLogo);
  if(name==='routes'){routeListOrigin=source;routeChoiceExpanded=false;}
  if(name!=='prologue') closePrologueMenu();
  introScreen.hidden=name!=='intro'; if(prologueScreen)prologueScreen.hidden=name!=='prologue'; routesScreen.hidden=name!=='routes'; yandexScreen.hidden=name!=='yandex';
- if(name==='prologue' || name==='routes'){
-   updateRouteUI();
-   requestAnimationFrame(()=>{
-     if(name==='prologue') fitPrologueLayout();
-     if(name==='routes') fitRouteSelectLayout();
-   });
+ if(name==='prologue')requestAnimationFrame(fitPrologueLayout);
+ if(name==='routes'){
+   void refreshRoutes();
+   requestAnimationFrame(fitRouteSelectLayout);
  }
  if(name==='yandex'){
+   markViewed(selectedRoute,point().id);
    mapSource=source;
    closeDrawer();
    closePointOverlay(pointGalleryOverlay);
@@ -189,15 +243,30 @@ function show(name,source='intro'){
 }
 function updateRouteUI(){
  const r=route();
+ if(!r)return;
  const p=point();
- pointSheet.dataset.endpoint=p===r.points[0]?'start':p===r.points.at(-1)?'finish':'';
  const ink='#962e2a';
  [pointSheet,routeDetailModal,$('mapContext')].forEach(el=>el?.style.setProperty('--route-ink',ink));
  routesScreen?.style.setProperty('--active-route-color',r.color);
  routeDetailModal?.style.setProperty('--active-route-color',r.color);pointSheet?.style.setProperty('--active-route-color',r.color);
- routeTitle.textContent=r.title; routeText.textContent=r.blurb;
- pointCounter.textContent=`Точка ${String(r.points.indexOf(p)+1).padStart(2,'0')} из ${String(r.points.length).padStart(2,'0')}`; mapPointTitle.textContent=p.name; if(p.name==='Гостиница «Европа» / Большой зал Филармонии')mapPointTitle.innerHTML='Гостиница «Европа»<br>Большой зал Филармонии'; const now=$('mapPointNow');if(now){now.textContent=p.currentName?`Сегодня: ${p.currentName}`:'';now.hidden=!p.currentName;} const contextRoute=$('contextRoute'),contextAddress=$('contextAddress');if(contextRoute){$('mapContext')?.style.setProperty('--active-route-color',r.color);contextRoute.textContent=String(r.id).padStart(2,'0');contextRoute.style.color=r.color;}if(contextAddress)contextAddress.textContent=String(p.address||'').replace(/,\s*Санкт-Петербург\s*$/i,''); mapPointTitle.removeAttribute('data-title-size'); if(mapPointAddress)mapPointAddress.textContent=p.address; mapPointText.textContent=p.summary||pointLorem;
- if(peekRouteText)peekRouteText.textContent=`#${String(r.id).padStart(2,'0')}`; peekPointNum.textContent=String(r.points.indexOf(p)+1).padStart(2,'0'); peekPointPin.className=`peek-pin route-${r.colorClass}`;
+ routeTitle.textContent=r.name;
+ routeText.textContent=!p?(r.pointsUnavailable?'Не удалось загрузить остановки маршрута.':'У маршрута пока нет опубликованных остановок.'):r.blurb;
+ routeText.hidden=!routeText.textContent;
+ $('routeStartInline').disabled=!p;
+ const activeChoice=routeChoiceList.querySelector(`.route-choice[data-route="${r.id}"]`);
+ routeChoiceList.querySelectorAll('.route-choice').forEach(el=>{
+   const expanded=routeChoiceExpanded&&el===activeChoice;
+   el.classList.toggle('active',expanded);
+   el.setAttribute('aria-expanded',String(expanded));
+ });
+ if(activeChoice&&routeSelectDetail.previousElementSibling!==activeChoice)activeChoice.after(routeSelectDetail);
+ routeSelectDetail.hidden=!routeChoiceExpanded||!activeChoice;
+ if(routeDetailModal && !routeDetailModal.hidden)renderRouteDetail();
+ if(!p)return;
+
+ pointSheet.dataset.endpoint=p===r.points[0]?'start':p===r.points.at(-1)?'finish':'';
+ pointCounter.textContent=`Точка ${String(r.points.indexOf(p)+1).padStart(2,'0')} из ${String(r.points.length).padStart(2,'0')}`; mapPointTitle.textContent=p.name; if(p.name==='Гостиница «Европа» / Большой зал Филармонии')mapPointTitle.innerHTML='Гостиница «Европа»<br>Большой зал Филармонии'; const now=$('mapPointNow');if(now){now.textContent=p.currentName?`Сегодня: ${p.currentName}`:'';now.hidden=!p.currentName;} const contextRoute=$('contextRoute'),contextAddress=$('contextAddress');if(contextRoute){$('mapContext')?.style.setProperty('--active-route-color',r.color);contextRoute.textContent=routeNumber(r);contextRoute.style.color=r.color;}if(contextAddress)contextAddress.textContent=String(p.address||'').replace(/,\s*Санкт-Петербург\s*$/i,''); mapPointTitle.removeAttribute('data-title-size'); if(mapPointAddress)mapPointAddress.textContent=p.address; mapPointText.textContent=p.summary||pointLorem;
+ if(peekRouteText)peekRouteText.textContent=`#${routeNumber(r)}`; peekPointNum.textContent=String(r.points.indexOf(p)+1).padStart(2,'0'); peekPointPin.className=`peek-pin route-${r.colorClass}`;
  const audioActLabel=$('audioActLabel');if(audioActLabel)audioActLabel.textContent=`Акт ${r.points.indexOf(p)+1}`;
  if(audio){
    const nextSrc=p.audio??'./assets/1.mp3';
@@ -213,19 +282,17 @@ function updateRouteUI(){
    audioPlay.disabled=!nextSrc;
    audioSeek.disabled=!nextSrc;
  }
- document.querySelectorAll('.pin,.tab').forEach(el=>el.classList.toggle('active',Number(el.dataset.route)===r.id));document.querySelectorAll('.route-choice').forEach(el=>{const expanded=routeChoiceExpanded&&Number(el.dataset.route)===r.id;el.classList.toggle('active',expanded);el.setAttribute('aria-expanded',String(expanded));});const activeChoice=document.querySelector(`.route-choice[data-route="${r.id}"]`),choiceList=$('routeChoiceList'),detail=document.querySelector('.route-select-detail');if(activeChoice&&choiceList&&detail&&detail.previousElementSibling!==activeChoice)activeChoice.after(detail);if(detail)detail.hidden=!routeChoiceExpanded;const routeDock=document.querySelector('.route-action-dock');if(routeDock)routeDock.hidden=!routeChoiceExpanded;
  renderDrawerList(); updateMapMarkers();
  if(pointStoryOverlay?.classList.contains('open') && pointStoryScroll.dataset.pointKey!==pointKey(r.id,p.id)) renderPointStory();
- if(routeDetailModal && !routeDetailModal.hidden)renderRouteDetail();
  updatePointNavState();
 }
 
 function setSelectedRoute(id){
- selectedRoute=Number(id);
- markViewed(selectedRoute,point().id);
+ if(!route(id))return;
+ selectedRoute=id;
+ saveState();
  updateRouteUI();
  resetAudio();
- routeMap?.setRoute(route());
 }
 function selectPoint(id,{keepSheetClosed=false}={}){
  const selected=findPoint(route(),id);
@@ -238,7 +305,7 @@ function selectPoint(id,{keepSheetClosed=false}={}){
  keepSheetClosed?closeSheet():openSheet();
 }
 
-function changePoint(step,keepSheetClosed=false){const r=route();const next=r.points[r.points.indexOf(point())+step];if(next)selectPoint(next.id,{keepSheetClosed})}
+function changePoint(step,keepSheetClosed=false){const r=route();const next=r?.points[r.points.indexOf(point())+step];if(next)selectPoint(next.id,{keepSheetClosed})}
 function updatePointNavState(){
  const p=point(),r=route();
  ['mapBack','peekPrev'].forEach(id=>{const button=$(id);if(button)button.disabled=p===r.points[0]});
@@ -249,15 +316,15 @@ function openSheet(){$('sheetToggle').setAttribute('aria-label','Свернут�
 function closeSheet(focusMap=true){$('sheetToggle').setAttribute('aria-label','Развернуть карточку');$('sheetToggle').setAttribute('aria-expanded','false');$('sheetToggle').querySelector('.sheet-toggle-caption').textContent='Развернуть';pointSheet.classList.add('closed');yandexScreen.classList.add('sheet-closed');yandexScreen.classList.remove('sheet-open');if(focusMap)routeMap?.focusSelectedPoint();}
 function toggleSheet(){pointSheet.classList.contains('closed')?openSheet():closeSheet()}
 function renderDrawerList(){
- if(!drawerList)return;
- const r=route();
+ const r=route(),activePoint=point();
+ if(!drawerList||!activePoint)return;
  const completed=exploredCount();
  drawer?.style.setProperty('--active-route-color',r.color);
- drawerRouteChip.style.setProperty('--active-route-color',r.color);drawerRouteChip.innerHTML=`<span>МАРШРУТ <b>${String(selectedRoute).padStart(2,'0')}</b></span><strong>${r.name}</strong>`;
+ drawerRouteChip.style.setProperty('--active-route-color',r.color);drawerRouteChip.innerHTML=`<span>МАРШРУТ <b>${routeNumber(r)}</b></span><strong>${escapeMarkup(r.name)}</strong>`;
  drawerProgressLabel.textContent=`${Math.min(completed,r.points.length)} / ${r.points.length}`;
  drawerProgressLine.style.width=`${Math.min(completed,r.points.length)/r.points.length*100}%`;drawerProgressLine.style.background=r.color;
  const progressMetaLabel=drawerProgressLabel?.parentElement?.querySelector('span:last-child');if(progressMetaLabel)progressMetaLabel.textContent='точек';
- drawerList.innerHTML=r.points.map(p=>`<button class="route-list-item ${r.colorClass} ${statusForPoint(r.id,p.id)} ${point().id===p.id?'active current-origin':''}" style="--active-route-color:${r.color}" data-point="${escapeMarkup(p.id)}" type="button"><span class="badge">${String(r.points.indexOf(p)+1).padStart(2,'0')}</span><span class="title"><strong>${escapeMarkup(p.name)}</strong><small>${escapeMarkup(p.address)}</small></span><span class="status">${labelForPoint(r.id,p.id)}</span></button>`).join('');
+ drawerList.innerHTML=r.points.map((p,index)=>`<button class="route-list-item ${r.colorClass} ${statusForPoint(r.id,p.id)} ${activePoint.id===p.id?'active current-origin':''}" style="--active-route-color:${r.color}" data-point="${escapeMarkup(p.id)}" type="button"><span class="badge">${String(index+1).padStart(2,'0')}</span><span class="title"><strong>${escapeMarkup(p.name)}</strong><small>${escapeMarkup(p.address)}</small></span><span class="status">${labelForPoint(r.id,p.id)}</span></button>`).join('');
  drawerList.querySelectorAll('[data-point]').forEach(btn=>btn.addEventListener('click',()=>{selectPoint(btn.dataset.point);closeDrawer();}));
  updateStepEstimate();
  updateDrawerHint();
@@ -537,8 +604,8 @@ function selectGalleryItem(index){
 function renderPointGallery(){
  if(!pointGalleryBoard || !galleryTitle || !galleryHeaderKicker) return;
  const r=route();
- galleryHeaderKicker.textContent=`Маршрут ${String(r.id).padStart(2,'0')}`;
- galleryTitle.textContent=r.shortTitle;
+ galleryHeaderKicker.textContent=`Маршрут ${routeNumber(r)}`;
+ galleryTitle.textContent=r.name;
  galleryState.items=galleryItemsForRoute(r);
  galleryState.activeIndex=0;
  galleryState.isSwitching=false;
@@ -559,14 +626,14 @@ function updatePointStoryHint(){
 function renderPointStory(){
  if(!pointStoryScroll) return;
  const r=route();
- const locationTitle=(r.shortTitle.split('→')[0]||r.shortTitle).trim();
- if(storyHeaderKicker) storyHeaderKicker.textContent=`Маршрут ${String(r.id).padStart(2,'0')}`;
+ const locationTitle=(r.name.split('→')[0]||r.name).trim();
+ if(storyHeaderKicker) storyHeaderKicker.textContent=`Маршрут ${routeNumber(r)}`;
  pointStoryScroll.innerHTML=`
    <article class="story-article">
      <div class="story-opening-meta story-opening-meta-compact">
-       <span>Маршрут ${String(r.id).padStart(2,'0')}</span>
+       <span>Маршрут ${routeNumber(r)}</span>
        <i></i>
-       <b>${locationTitle} <span class="story-address-note">(адрес точки)</span></b>
+       <b>${escapeMarkup(locationTitle)} <span class="story-address-note">(адрес точки)</span></b>
      </div>
 
      <div class="story-rule story-rule-first"><span>История места</span><i></i></div>
@@ -630,7 +697,21 @@ function openPointOverlay(overlay){
 const walkGuideModal=$('walkGuideModal'),routeDetailModal=$('routeDetailModal');
 function openContentModal(modal){if(!modal)return;modal.hidden=false;modal.removeAttribute('hidden');modal.setAttribute('aria-hidden','false');if(modal.id==='walkGuideModal')modal.querySelector('.walk-guide-scroll').scrollTop=0;requestAnimationFrame(()=>modal.classList.add('open'));}
 function closeContentModal(modal){if(!modal)return;modal.classList.remove('open');modal.setAttribute('aria-hidden','true');setTimeout(()=>{if(!modal.classList.contains('open'))modal.hidden=true},460);}
-function renderRouteDetail(){const r=route();routeDetailModal?.style.setProperty('--active-route-color',r.color);$('routeDetailKicker').textContent=`Маршрут ${String(r.id).padStart(2,'0')}`;$('routeDetailTitle').innerHTML=r.id===1?'Римский-Корсаков<br>— Шаляпин':r.id===2?'Прогулка<br>с Дягилевым':r.name;$('routeDetailSubtitle').textContent=r.id===2?r.blurb:r.blurb.split(',')[0].replace(/\.$/,'')+'.';$('routeStart').textContent=r.points[0].name;$('routeEnd').textContent=r.points.at(-1).name;$('routeDetailLong').innerHTML='';$('routeContextCopy').innerHTML=(r.contextParagraphs||[r.blurb]).map(text=>'<p>'+text+'</p>').join('');renderRouteCast();requestAnimationFrame(()=>observeStorySections(routeDetailModal));}
+function renderRouteDetail(){
+ const r=route();
+ if(!r)return;
+ routeDetailModal.style.setProperty('--active-route-color',r.color);
+ $('routeDetailKicker').textContent=`Маршрут ${routeNumber(r)}`;
+ $('routeDetailTitle').textContent=r.name;
+ $('routeDetailSubtitle').textContent=r.blurb;
+ $('routeStart').textContent=r.points[0]?.name??'';
+ $('routeEnd').textContent=r.points.at(-1)?.name??'';
+ $('routeDetailLong').textContent=r.intro===r.blurb?'':r.intro;
+ $('routeContextCopy').innerHTML=r.context.split(/\n\s*\n/).filter(Boolean).map(text=>`<p>${escapeMarkup(text)}</p>`).join('');
+ $('startRouteFromDetail').disabled=!r.points.length;
+ renderRouteCast();
+ requestAnimationFrame(()=>observeStorySections(routeDetailModal));
+}
 let infoGalleryVariant='v2';
 let quoteVariantMode='v2';
 const quoteTypingJobs=new WeakMap();
@@ -702,7 +783,7 @@ function closeInfoGalleryFullscreen(){
  if(full){full.classList.remove('open');setTimeout(()=>{if(!full.classList.contains('open'))full.hidden=true;},220);}
 }
 function renderPointStory(){
- if(!pointStoryScroll)return;document.getElementById('infoGalleryFullscreen')?.remove();const r=route(),p=point();if(storyHeaderKicker)storyHeaderKicker.textContent=`Маршрут ${String(r.id).padStart(2,'0')} · точка ${String(r.points.indexOf(p)+1).padStart(2,'0')}`;if($('storyHeaderAddress'))$('storyHeaderAddress').textContent=p.address;
+ if(!pointStoryScroll)return;document.getElementById('infoGalleryFullscreen')?.remove();const r=route(),p=point();if(storyHeaderKicker)storyHeaderKicker.textContent=`Маршрут ${routeNumber(r)} · точка ${String(r.points.indexOf(p)+1).padStart(2,'0')}`;if($('storyHeaderAddress'))$('storyHeaderAddress').textContent=p.address;
  infoGalleryState.items=storyGalleryItems(p);infoGalleryState.activeIndex=0;
  pointStoryScroll.dataset.pointKey=pointKey(r.id,p.id);
  const story=p.story;
@@ -735,9 +816,9 @@ function renderPointStory(){
 }
 
 function updateMapMarkers(){
- if(!routeMap)return;
- const r=route();
- routeMap.setSelection(point().id,new Map(r.points.map(p=>[p.id,demoPassed&&r.id===1&&['1','3'].includes(String(p.id))?'passed':statusForPoint(r.id,p.id)])));
+ const r=route(),activePoint=point();
+ if(!routeMap||!activePoint)return;
+ routeMap.setSelection(activePoint.id,new Map(r.points.map(p=>[p.id,statusForPoint(r.id,p.id)])));
 }
 function haversine(a,b){
  const toRad=v=>v*Math.PI/180;
@@ -861,23 +942,35 @@ function formatTime(s){if(!isFinite(s))return'00:00';return`${String(Math.floor(
 function resetAudio(){audio.pause();audio.currentTime=0;audioPlay.classList.remove('playing');audioSeek.value=0;audioCurrent.textContent='00:00'}
 function toggleAudio(){audio.paused?audio.play():audio.pause()}
 function safeOn(id,ev,fn){const el=$(id);if(el)el.addEventListener(ev,fn)}
-function startSelectedRoute(){$('fullRouteAudio')?.pause();closeContentModal(routeDetailModal);show('yandex','routes');}
+function startSelectedRoute(){if(!point())return;$('fullRouteAudio')?.pause();closeContentModal(routeDetailModal);show('yandex','routes');}
+function homeReturnPoint(r){
+ return findPoint(r,homeReturnState?.pointId)||findPoint(r,selectedPoints[r?.id])||r?.points[0];
+}
+function updateRouteReturn(){
+ const button=$('returnToRoute'),r=savedRoute(homeReturnState?.routeId),p=homeReturnPoint(r);
+ button.hidden=!p;
+ if(p)button.querySelector('span').textContent=`Маршрут ${routeNumber(r)} · точка ${r.points.indexOf(p)+1}`;
+}
 function rememberHomeOrigin(){
- homeReturnState={routeId:selectedRoute,pointId:point().id,sheetOpen:!pointSheet.classList.contains('closed')};
- try{sessionStorage.setItem(HOME_RETURN_KEY,JSON.stringify(homeReturnState));}catch(error){}
- const button=$('returnToRoute');if(button){button.hidden=false;button.querySelector('span').textContent=`Маршрут ${String(selectedRoute).padStart(2,'0')} · точка ${route().points.indexOf(point())+1}`;}
+ const p=point();
+ if(p){
+   homeReturnState={routeId:selectedRoute,pointId:p.id,sheetOpen:!pointSheet.classList.contains('closed')};
+   try{sessionStorage.setItem(HOME_RETURN_KEY,JSON.stringify(homeReturnState));}catch(error){}
+   updateRouteReturn();
+ }
  show('intro');
 }
 function restoreHomeOrigin(){
- if(!homeReturnState){try{homeReturnState=JSON.parse(sessionStorage.getItem(HOME_RETURN_KEY)||'null');}catch(error){homeReturnState=null;}}
- if(!homeReturnState)return;
- selectedRoute=Number(homeReturnState.routeId)||selectedRoute;selectedPoints[selectedRoute]=homeReturnState.pointId??route().points[0].id;markViewed(selectedRoute,point().id);
+ const r=savedRoute(homeReturnState?.routeId),p=homeReturnPoint(r);
+ if(!p)return;
+ selectedRoute=r.id;
+ selectedPoints[r.id]=p.id;
  show('yandex','intro');if(homeReturnState.sheetOpen)openSheet();
 }
 try{homeReturnState=JSON.parse(sessionStorage.getItem(HOME_RETURN_KEY)||'null');}catch(error){homeReturnState=null;}
-if(homeReturnState){const button=$('returnToRoute'),r=route(Number(homeReturnState.routeId));if(button&&r.id===Number(homeReturnState.routeId)){button.hidden=false;const n=r.points.indexOf(findPoint(r,homeReturnState.pointId));button.querySelector('span').textContent=`Маршрут ${String(r.id).padStart(2,'0')} · точка ${Math.max(0,n)+1}`;}}
 safeOn('chooseRoute','click',()=>{guideStep=0;renderGuideStep();openContentModal(walkGuideModal)});
 safeOn('goMapFromIntro','click',()=>show('routes'));
+safeOn('retryRouteList','click',()=>void refreshRoutes());
 safeOn('returnToRoute','click',restoreHomeOrigin);
 safeOn('openRouteMap','click',startSelectedRoute);
 safeOn('routeStartInline','click',startSelectedRoute);
@@ -886,7 +979,7 @@ safeOn('openPrologueMenu','click',()=>openPrologueMenu('project'));
 safeOn('openIntroMenu','click',()=>openPrologueMenu('project'));
 safeOn('closePrologueMenu','click',closePrologueMenu);
 safeOn('goRouteSelect','click',()=>show('routes'));
-safeOn('backToPrologue','click',()=>{if(routeListOrigin==='yandex'){show('yandex','routes');openSheet()}else show('intro');});
+safeOn('backToPrologue','click',()=>{if(routeListOrigin==='yandex'&&point()){show('yandex','routes');openSheet()}else show('intro');});
 safeOn('mapLogoHome','click',rememberHomeOrigin);
 safeOn('goHome','click',rememberHomeOrigin);
 safeOn('menuGoRouteSelect','click',()=>{closePrologueMenu();show('routes');});
@@ -894,7 +987,7 @@ safeOn('drawerGoRouteSelect','click',()=>{closeDrawer();show('routes','yandex');
 safeOn('openWalkGuide','click',()=>openContentModal(walkGuideModal));
 safeOn('closeWalkGuide','click',()=>closeContentModal(walkGuideModal));
 safeOn('guideRouteSelect','click',()=>{closeContentModal(walkGuideModal);show('routes','intro');});
-function openRouteDetailFrom(origin){routeDetailOrigin=origin;$('startRouteFromDetail').textContent=origin==='drawer'?'Продолжить прогулку':'Начать прогулку';renderRouteDetail();openContentModal(routeDetailModal)}
+function openRouteDetailFrom(origin){if(!route())return;routeDetailOrigin=origin;$('startRouteFromDetail').textContent=origin==='drawer'?'Продолжить прогулку':'Начать прогулку';renderRouteDetail();openContentModal(routeDetailModal)}
 safeOn('openRouteDetail','click',()=>openRouteDetailFrom('routes'));
 let guideStep=0,guideCatSeen=false;
 function renderGuideStep(){
@@ -1036,10 +1129,18 @@ $('drawerScrollArea').addEventListener('scroll',updateDrawerHint);
 const prologueMenuScroll=$('prologueMenuScroll');
 if(prologueMenuScroll) prologueMenuScroll.addEventListener('scroll',updatePrologueMenuHint);
 window.addEventListener('resize',()=>{updateDrawerHint();updatePrologueMenuHint();});
-document.querySelectorAll('.route-choice').forEach(el=>el.addEventListener('click',()=>{const next=Number(el.dataset.route);routeChoiceExpanded=!(routeChoiceExpanded&&selectedRoute===next);setSelectedRoute(next);el.scrollIntoView({block:'nearest',behavior:'smooth'});}));
+routeChoiceList.addEventListener('click',event=>{
+ const el=event.target.closest('.route-choice');
+ if(!el)return;
+ const next=el.dataset.route;
+ routeChoiceExpanded=!(routeChoiceExpanded&&selectedRoute===next);
+ setSelectedRoute(next);
+ el.scrollIntoView({block:'nearest',behavior:'smooth'});
+});
 document.querySelectorAll('.museum-event').forEach(event=>event.addEventListener('click',e=>e.preventDefault()));
 audio.addEventListener('play',()=>audioPlay.classList.add('playing'));audio.addEventListener('pause',()=>audioPlay.classList.remove('playing'));audio.addEventListener('loadedmetadata',()=>audioDuration.textContent=formatTime(audio.duration));audio.addEventListener('timeupdate',()=>{audioCurrent.textContent=formatTime(audio.currentTime);if(audio.duration)audioSeek.value=String(audio.currentTime/audio.duration*100)});audioSeek.addEventListener('input',()=>{if(audio.duration)audio.currentTime=Number(audioSeek.value)/100*audio.duration});audioPlay.addEventListener('click',toggleAudio);
-markViewed(selectedRoute,point().id); updateRouteUI(); renderDrawerList(); closeSheet();
+closeSheet(false);
+if(homeReturnState)void refreshRoutes();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   window.addEventListener('load', async () => {
@@ -1555,7 +1656,7 @@ const blueRouteCast=[{"id": "diaghilev", "name": "Сергей Павлович 
 
 function renderRouteCast(){
  const list=$('routeCastList');if(!list)return;
- if(route().id!==2){list.innerHTML='<p class="cast-pending">Состав действующих лиц готовится.</p>';return;}
+ if(route()?.legacyId!==2){list.innerHTML='<p class="cast-pending">Состав действующих лиц готовится.</p>';return;}
  list.innerHTML=blueRouteCast.map((person,index)=>`<details class="cast-person"><summary><span class="cast-avatar"><img src="./assets/cast-avatar-${person.id}.png" alt=""></span><span class="cast-name">${person.name}</span><span class="cast-chevron" aria-hidden="true">›</span></summary><div class="cast-person-body"><h4>${person.short}</h4><p class="cast-person-meta">${person.meta}</p><p>${person.text}</p>${person.extra?`<p>${person.extra}</p>`:''}<figure class="cast-archive-photo"><button type="button" data-cast-photo="${index}" aria-label="Открыть фотографию: ${person.short}"><img src="./assets/cast-photo-${person.id}.jpg" alt="${person.short}" loading="lazy"><span>Рассмотреть <svg class="magnify-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></span></button><figcaption>${person.short}</figcaption></figure></div></details>`).join('');
 }
 const castPhotoDialog=$('castPhotoDialog');let castPhotoTrigger=null;

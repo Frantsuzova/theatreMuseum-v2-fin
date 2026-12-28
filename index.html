@@ -9,7 +9,7 @@
   <title>Город музыки и театров</title>
   <link rel="manifest" href="./manifest.webmanifest?v=watercolor-83" />
   <link rel="stylesheet" href="./styles.css?v=watercolor-93" />
-  <link rel="stylesheet" href="./routes.css?v=watercolor-83" />
+  <link rel="stylesheet" href="./routes.css?v=watercolor-92" />
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none"><defs><filter id="museumLogoTint" color-interpolation-filters="sRGB"><feFlood flood-color="#352c29"/><feComposite in2="SourceAlpha" operator="in"/></filter></defs></svg>
@@ -59,30 +59,14 @@
         </div>
       </header>
       <main class="route-select-main">
-        <p class="route-select-intro">Четыре прогулки — четыре истории Петербурга.</p>
-        <div class="route-choice-grid" id="routeChoiceList">
-          <button class="route-choice" data-route="1" type="button">
-            <span class="route-choice-badge c1">01</span>
-            <span class="route-choice-text"><strong>Маршрут 01</strong><em>Римский-Корсаков — Шаляпин</em><span class="route-choice-hook">Узнать талант. Услышать друг друга.</span></span>
-          </button>
-          <button class="route-choice" data-route="2" type="button">
-            <span class="route-choice-badge c2">02</span>
-            <span class="route-choice-text"><strong>Маршрут 02</strong><em>Прогулка<br>с Дягилевым</em><span class="route-choice-hook">Риск, который меняет театр.</span></span>
-          </button>
-          <button class="route-choice" data-route="3" type="button">
-            <span class="route-choice-badge c3">03</span>
-            <span class="route-choice-text"><strong>Маршрут 03</strong><em>Фонтанный дом</em><span class="route-choice-hook">Память дома. Голоса музыкального салона.</span></span>
-          </button>
-          <button class="route-choice" data-route="4" type="button">
-            <span class="route-choice-badge c4">04</span>
-            <span class="route-choice-text"><strong>Маршрут 04</strong><em>Репин — Серов</em><span class="route-choice-hook">Два поколения. Новый взгляд.</span></span>
-          </button>
-        </div>
+        <p id="routeListStatus" role="status" hidden></p>
+        <button class="btn" id="retryRouteList" type="button" hidden>Повторить</button>
+        <div class="route-choice-grid" id="routeChoiceList"></div>
 
         <section class="route-select-detail" hidden>
           <div class="sheet-label">Пояснение</div>
-          <h3 id="routeTitle">1. Музей-квартира Римского-Корсакова → Театральный музей</h3>
-          <p id="routeText">Маршрут о творческом взаимопонимании, раннем узнавании таланта и прогулке, в которой разговор продолжается на ходу.</p>
+          <h3 id="routeTitle"></h3>
+          <p id="routeText"></p>
           <div class="route-detail-actions-inline"><button class="route-detail-primary" id="openRouteDetail" type="button">Узнать больше <span aria-hidden="true">→</span></button><button class="route-start-inline" id="routeStartInline" type="button">Начать прогулку</button></div>
         </section>
 
@@ -445,7 +429,7 @@
     </aside>
 <dialog class="cast-photo-dialog" id="castPhotoDialog" aria-label="Архивная фотография"><button class="cast-photo-close" type="button" aria-label="Закрыть фотографию">×</button><img alt=""><p></p></dialog>
   <script src="./admin/config.js?v=watercolor-87"></script>
-  <script src="./routes.api.js?v=watercolor-91"></script>
+  <script src="./routes.api.js?v=watercolor-92"></script>
   <script src="./map.yandex.js?v=watercolor-93"></script>
   <script src="./app.watercolor.js?v=watercolor-93"></script>
 </body>

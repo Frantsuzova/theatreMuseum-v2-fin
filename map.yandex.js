@@ -1,7 +1,7 @@
 (() => {
   const TIMEOUT_MS = 12000;
   const DEFAULT_COLOR = '#962e2a';
-  const VIEW_STORAGE_KEY = new URLSearchParams(location.search).get('mapPilot') === '1' ? 'gm_map_view_pilot_v1' : 'gm_map_view_v1';
+  const VIEW_STORAGE_KEY = 'gm_map_view_v1';
   const PIN_SHAPE = { type: 'Rectangle', coordinates: [[-24, -58], [24, 0]] };
   const DOT_SHAPE = { type: 'Rectangle', coordinates: [[-22, -22], [22, 22]] };
   const LOCATION_OPTIONS = {
@@ -397,7 +397,7 @@
         map.geoObjects.add(layer);
         if (dataCredit) dataCredit.hidden = !usesOpenStreetMap;
         const pointMessage = data.pointsUnavailable ? 'Точки из API недоступны.' : 'Точки ещё не опубликованы.';
-        showFeedback(data.pilot ? 'Тестовый маршрут' : data.points ? '' : pointMessage, data.points ? undefined : requestWalkingRoute);
+        showFeedback(data.points ? '' : pointMessage, data.points ? undefined : requestWalkingRoute);
         if (canFit) fitRoute(layer.getBounds());
       } catch {
         if (routeRequest !== request) return;
