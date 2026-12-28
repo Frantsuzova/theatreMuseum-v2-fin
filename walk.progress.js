@@ -164,8 +164,9 @@ function walkIntervalPath(part, range) {
   return path;
 }
 
+const STOP_RADIUS_M = 35;
+
 function nearbyStop(points, position, accuracy) {
-  const radius = 35;
   const scale = 111320 * Math.cos(position[0] * Math.PI / 180);
   let closest = null;
   let first = Infinity, second = Infinity;
@@ -180,5 +181,5 @@ function nearbyStop(points, position, accuracy) {
       second = meters;
     }
   }
-  return first <= radius && second - first > accuracy ? closest : null;
+  return first <= STOP_RADIUS_M && second - first > accuracy ? closest : null;
 }

@@ -3,9 +3,14 @@
   const FOLLOW_ENTER_M = 100;
   const FOLLOW_EXIT_M = 150;
   const DEFAULT_COLOR = '#962e2a';
-  const VIEW_STORAGE_KEY = 'gm_map_view_v1';
+  const VIEW_STORAGE_KEY = (document.documentElement.dataset.storagePrefix || '') + 'gm_map_view_v1';
   const PIN_SHAPE = { type: 'Rectangle', coordinates: [[-24, -58], [24, 0]] };
   const DOT_SHAPE = { type: 'Rectangle', coordinates: [[-22, -22], [22, 22]] };
+  const WALKED_STROKES = [
+    { strokeColor: '#fff7e7', strokeWidth: 9, zIndex: 4 },
+    { strokeColor: '#346550', strokeWidth: 6, zIndex: 5 },
+    { strokeColor: '#90bd94', strokeWidth: 3, zIndex: 6 },
+  ];
   const LOCATION_OPTIONS = {
     interactivityModel: 'default#silent', interactiveZIndex: false,
     openHintOnHover: false, openBalloonOnClick: false,
@@ -82,6 +87,7 @@
     let routeLayer;
     const walkedLines = [];
     let routeRequest;
+    let currentStopId;
     let pointStatuses = new Map();
     const markers = [];
     let visible = false;
@@ -310,17 +316,19 @@
         const id = pin.point.id;
         const active = id === activePointId;
         const state = pointStatuses.get(id);
+        const here = id === currentStopId;
         const status = state === 'passed' || state === 'viewed' ? state : 'unvisited';
-        if (pin.active === active && pin.status === status) continue;
+        if (pin.active === active && pin.status === status && pin.here === here) continue;
+        pin.here = here;
         pin.active = active;
         pin.status = status;
         const number = String(pin.index + 1).padStart(2, '0');
         const layout = api.templateLayoutFactory.createClass(
-          `<div class="route-pin-layout ${colorClass} ${status} ${active ? 'active' : ''}" style="--route-color:${color};opacity:1;filter:none"><span class="pulse-ring ring-a"></span><span class="pulse-ring ring-b"></span><div class="pin-badge" style="background:${color};color:${color};opacity:1;filter:none"><span class="num">${number}</span></div>${status === 'passed' ? '<span class="route-complete-check" aria-hidden="true">✓</span>' : ''}</div>`,
+          `<div class="route-pin-layout ${colorClass} ${status} ${here ? 'at-stop' : ''} ${active ? 'active' : ''}" style="--route-color:${color};opacity:1;filter:none"><span class="pulse-ring ring-a"></span><span class="pulse-ring ring-b"></span><div class="pin-badge" style="background:${color};color:${color};opacity:1;filter:none"><span class="num">${number}</span></div>${status === 'passed' ? '<span class="route-complete-check" aria-hidden="true">✓</span>' : ''}</div>`,
         );
         pin.marker.options.set('iconLayout', layout);
         pin.marker.options.set('iconShape', active ? PIN_SHAPE : DOT_SHAPE);
-        pin.marker.options.set('zIndex', active ? 140 : 110);
+        pin.marker.options.set('zIndex', here ? 145 : active ? 140 : 110);
       }
       updateObject();
     }
@@ -363,20 +371,20 @@
       if (!routeLayer || !route.progress) return;
       route.progress.ranges.forEach((ranges, part) => {
         const lines = walkedLines[part] ??= [];
-        while (lines.length > ranges.length) routeLayer.remove(lines.pop().line);
+        while (lines.length > ranges.length) lines.pop().strokes.forEach(line => routeLayer.remove(line));
         ranges.forEach((range, index) => {
           const existing = lines[index];
           if (existing?.range === range) return;
           const path = walkIntervalPath(route.walkGeometry.parts[part], range);
           if (existing) {
-            existing.line.geometry.setCoordinates(path);
+            existing.strokes.forEach(line => line.geometry.setCoordinates(path));
             existing.range = range;
           } else {
-            const line = new api.Polyline(path, {}, {
-              ...LOCATION_OPTIONS, strokeColor: '#526b55', strokeWidth: 5, zIndex: 5,
-            });
-            routeLayer.add(line);
-            lines.push({ range, line });
+            const strokes = WALKED_STROKES.map(style => new api.Polyline(path, {}, {
+              ...LOCATION_OPTIONS, ...style,
+            }));
+            strokes.forEach(line => routeLayer.add(line));
+            lines.push({ range, strokes });
           }
         });
       });
@@ -510,7 +518,8 @@
       }
     }
 
-    function setSelection(id, statuses) {
+    function setSelection(id, statuses, hereId) {
+      currentStopId = hereId;
       if (activePointId !== id) { hideHint(); focusObjectPending = false; }
       activePointId = id;
       pointStatuses = statuses;

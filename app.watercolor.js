@@ -46,14 +46,15 @@ const landmarks=[
  {title:'Собор Владимирской иконы Божией Матери',coord:[59.928181,30.348258],img:'./assets/vladimir.svg'},
  {title:'Аничков мост',coord:[59.933203,30.343375],img:'./assets/anichkov.svg'}
 ];
-const PROGRESS_STORAGE_KEY='gm_progress_v2';
+const storagePrefix=document.documentElement.dataset.storagePrefix||'';
+const PROGRESS_STORAGE_KEY=storagePrefix+'gm_progress_v2';
 function readProgressState(){
   try{
     const saved=JSON.parse(localStorage.getItem(PROGRESS_STORAGE_KEY)||'null');
     if(saved && saved.version===2) return saved;
   }catch(error){}
   let lastRoute='';
-  try{lastRoute=sessionStorage.getItem('gm_current_route')||'';}catch(error){}
+  try{lastRoute=sessionStorage.getItem(storagePrefix+'gm_current_route')||'';}catch(error){}
   return {
     version:2,
     selectedRoute:lastRoute,
@@ -69,7 +70,7 @@ let selectedRoute=String(persistedProgress.selectedRoute??'');
 const selectedPoints=Object.assign(Object.create(null),persistedProgress.selectedPoints);
 let passed=new Set(Array.isArray(persistedProgress.passed)?persistedProgress.passed:[]);
 let viewed=new Set(Array.isArray(persistedProgress.viewed)?persistedProgress.viewed:[]);
-const HOME_RETURN_KEY='gm_home_return_v1';
+const HOME_RETURN_KEY=storagePrefix+'gm_home_return_v1';
 let homeReturnState=null;
 let routeChoiceExpanded=false,routeDetailOrigin='routes';
 let mapSource='intro', routeListOrigin='intro';
@@ -176,14 +177,14 @@ function saveProgress(){
 function saveState(){
   saveProgress();
   try{
-    sessionStorage.setItem('gm_current_route',selectedRoute);
-    sessionStorage.setItem('gm_passed_routes',JSON.stringify([...passed]));
-    sessionStorage.setItem('gm_viewed_routes',JSON.stringify([...viewed]));
+    sessionStorage.setItem(storagePrefix+'gm_current_route',selectedRoute);
+    sessionStorage.setItem(storagePrefix+'gm_passed_routes',JSON.stringify([...passed]));
+    sessionStorage.setItem(storagePrefix+'gm_viewed_routes',JSON.stringify([...viewed]));
   }catch(error){}
 }
 function markViewed(routeId,pointId){viewed.add(pointKey(routeId,pointId));saveState();}
-function statusForPoint(routeId,pointId){const key=pointKey(routeId,pointId);if(passed.has(key))return'passed';if(viewed.has(key))return'viewed';return'unvisited';}
-function labelForPoint(routeId,pointId){const st=statusForPoint(routeId,pointId);return st==='passed'?'пройдена':st==='viewed'?'просмотрена':'впереди'}
+function statusForPoint(routeId,pointId){if(geoWatch?.routeId===routeId&&geoWatch.here?.id===pointId)return'here';const key=pointKey(routeId,pointId);if(passed.has(key))return'passed';if(viewed.has(key))return'viewed';return'unvisited';}
+function labelForPoint(routeId,pointId){const st=statusForPoint(routeId,pointId);return st==='here'?'Вы здесь':st==='passed'?'пройдена':st==='viewed'?'просмотрена':'впереди'}
 function setRouteListStatus(message='',retry=false){
  routeListStatus.textContent=message;
  routeListStatus.hidden=!message;
@@ -841,7 +842,9 @@ function renderPointStory(){
 function updateMapMarkers(){
  const r=route(),activePoint=point();
  if(!routeMap||!activePoint)return;
- routeMap.setSelection(activePoint.id,new Map(r.points.map(p=>[p.id,statusForPoint(r.id,p.id)])));
+ const hereId=geoWatch?.routeId===r.id?geoWatch.here?.id:undefined;
+ const statuses=new Map(r.points.map(p=>[p.id,passed.has(pointKey(r.id,p.id))?'passed':statusForPoint(r.id,p.id)]));
+ routeMap.setSelection(activePoint.id,statuses,hereId);
 }
 function haversine(a,b){
  const toRad=v=>v*Math.PI/180;
@@ -864,22 +867,47 @@ function setGeoStatus(message='',error=false){
  geoStatus.hidden=!message;
  geoAction.classList.toggle('error',error);
 }
-function confirmStop(watch,accuracy){
- const candidate=nearbyStop(route().points,watch.position.coords,accuracy);
- const previous=watch.candidate;
- watch.candidate=candidate;
- if(!candidate||previous!==candidate)return;
- const key=pointKey(watch.routeId,candidate.id);
- if(passed.has(key))return;
- passed.add(key);
- saveState();
+function setCurrentStop(watch,stop){
+ if(watch.here===stop)return;
+ watch.here=stop;
  renderDrawerList();
  updateMapMarkers();
+}
+function resetStopReading(watch){
+ watch.candidate=null;
+ watch.leaving=false;
+}
+function confirmStop(watch,accuracy){
+ const coords=watch.position.coords;
+ const points=route().points;
+ const candidate=nearbyStop(points,coords,accuracy);
+ const arrival=candidate&&watch.candidate===candidate?candidate:null;
+ watch.candidate=candidate;
+ const here=watch.here;
+ if(here===arrival){watch.leaving=false;return;}
+ if(here){
+   const outside=haversine(here.walkCoord||here.coord,coords)>STOP_RADIUS_M+Math.max(10,accuracy);
+   const departed=outside&&watch.leaving;
+   watch.leaving=outside;
+   if(!departed&&!arrival)return;
+   if(here===points[0])markPassed(here);
+ }
+ watch.leaving=false;
+ if(arrival&&arrival!==points[0])markPassed(arrival);
+ setCurrentStop(watch,arrival);
+
+ function markPassed(stop){
+   const key=pointKey(watch.routeId,stop.id);
+   if(passed.has(key))return;
+   passed.add(key);
+   saveState();
+ }
 }
 function stopGeoWatch(){
  if(geoWatch){
    navigator.geolocation.clearWatch(geoWatch.id);
    clearTimeout(geoWatch.expiry);
+   if(geoWatch.here)setCurrentStop(geoWatch,null);
    geoWatch=null;
    routeMap.clearUserPosition();
  }
@@ -890,7 +918,8 @@ function expireUserPosition(watch){
  watch.pending=false;
  watch.position=null;
  watch.track=null;
- watch.candidate=null;
+ resetStopReading(watch);
+ if(watch.here)setCurrentStop(watch,null);
  watch.focus=false;
  routeMap.clearUserPosition();
  setGeoStatus('Нет свежих координат. Нажмите ⌖, чтобы повторить.',true);
@@ -911,14 +940,14 @@ function receiveUserPosition(watch,{coords,timestamp}){
  const expiresAt=Math.min(now,timestamp)+GEO_MAX_AGE_MS;
  if(!Number.isFinite(expiresAt)||expiresAt<=now||!Number.isFinite(accuracy)||accuracy<0||
     !Number.isFinite(latitude)||!Number.isFinite(longitude)){
-   watch.candidate=null;
+   resetStopReading(watch);
    watch.track=null;
    if(!watch.position)expireUserPosition(watch);
    return;
  }
  if(watch.position&&expiresAt<=watch.position.expiresAt)return;
  if(watch.position&&watch.position.expiresAt<=now){
-   watch.candidate=null;
+   resetStopReading(watch);
    watch.track=null;
  }
 
@@ -930,7 +959,7 @@ function receiveUserPosition(watch,{coords,timestamp}){
  setGeoStatus(approximate?'Уточняем местоположение…':'');
  renderUserPosition();
  if(approximate||!watch.position){
-   watch.candidate=null;
+   resetStopReading(watch);
    watch.track=null;
    return;
  }

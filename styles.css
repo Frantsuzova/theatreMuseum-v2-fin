@@ -11839,3 +11839,16 @@ body.walk-wide #yandexScreen #pointSheet:not(.closed){max-height:calc(100% - var
 #mapContext .map-object-button:disabled{opacity:.55;cursor:default}
 #mapContext .map-object-button:focus-visible{outline:2px solid #962e2a;outline-offset:2px;border-radius:4px}
 
+.route-list-item.here .status{
+  background:#352c29;color:#fff8ed!important;padding:4px 8px;border-radius:12px;white-space:nowrap;
+}
+.route-pin-layout.active.passed{--route-color:#346550!important}
+.route-pin-layout.active.passed .pin-badge{
+  background:#346550!important;color:#346550!important;border-color:#fff7e7!important;
+}
+.route-pin-layout.active.passed .num{color:#254c39!important}
+#ymap:not(.approximate-location):has(.route-pin-layout.at-stop:not(.active)) .map-user-position{display:none}
+#ymap:not(.approximate-location) .route-pin-layout.at-stop:not(.active) .pin-badge{
+  outline:2px solid #352c29;outline-offset:3px;
+  box-shadow:0 0 0 4px #fff8ed,0 0 0 9px #352c2926,0 3px 8px #352c2933!important;
+}
