@@ -70,38 +70,7 @@
     }
   }
 
-  function readWalkGeoJson(geoJson) {
-    const features = geoJson.type === 'FeatureCollection' ? geoJson.features : [geoJson];
-    if (!Array.isArray(features) || !features.length) throw new Error('Empty walking path');
-
-    const paths = features.flatMap(feature => {
-      const geometry = feature?.type === 'Feature' ? feature.geometry : feature;
-      if (geometry?.type === 'LineString') return [geometry.coordinates];
-      if (geometry?.type === 'MultiLineString' && Array.isArray(geometry.coordinates) && geometry.coordinates.length) {
-        return geometry.coordinates;
-      }
-      // Imported constructor markers are metadata, not walking geometry.
-      if (geometry?.type === 'Point' || geometry?.type === 'MultiPoint') return [];
-      throw new Error('Invalid walking path geometry');
-    }).map(line => {
-      if (!Array.isArray(line) || line.length < 2) throw new Error('Invalid walking path line');
-      return line.map(position => {
-        if (!Array.isArray(position) || position.length < 2 || position.length > 3 || !position.every(Number.isFinite)) {
-          throw new Error('Invalid walking path position');
-        }
-        const coord = [position[1], position[0]];
-        if (!isCoordinate(coord)) throw new Error('Invalid walking path position');
-        return coord;
-      });
-    });
-
-    if (!paths.length) throw new Error('No walking path lines');
-    const usesOpenStreetMap = [geoJson, ...features].some(feature =>
-      typeof feature?.properties?.attribution === 'string' && /\bOpenStreetMap\b/i.test(feature.properties.attribution));
-    return { paths, usesOpenStreetMap };
-  }
-
-  function createYandexRouteMap({ container, context, sheet, feedback, dataCredit, onPointSelect, onRoutePoints, loadRouteData, loadMapConfig, onObjectFocus, onReady }) {
+  function createYandexRouteMap({ container, context, sheet, feedback, dataCredit, onPointSelect, onRetryRoute, loadMapConfig, onObjectFocus, onReady }) {
     let api;
     let map;
     let userMark, accuracyCircle;
@@ -322,6 +291,9 @@
     }
 
     function updateMarkers() {
+      if (!renderedRoute) return;
+      const color = /^#[\da-f]{6}$/i.test(renderedRoute.color) ? renderedRoute.color : DEFAULT_COLOR;
+      const colorClass = /^c[1-4]$/.test(renderedRoute.colorClass) ? renderedRoute.colorClass : '';
       for (const pin of markers) {
         const id = pin.point.id;
         const active = id === activePointId;
@@ -332,7 +304,7 @@
         pin.status = status;
         const number = String(pin.index + 1).padStart(2, '0');
         const layout = api.templateLayoutFactory.createClass(
-          `<div class="route-pin-layout ${renderedRoute.colorClass} ${status} ${active ? 'active' : ''}" style="--route-color:${renderedRoute.color};opacity:1;filter:none"><span class="pulse-ring ring-a"></span><span class="pulse-ring ring-b"></span><div class="pin-badge" style="background:${renderedRoute.color};color:${renderedRoute.color};opacity:1;filter:none"><span class="num">${number}</span></div>${status === 'passed' ? '<span class="route-complete-check" aria-hidden="true">✓</span>' : ''}</div>`,
+          `<div class="route-pin-layout ${colorClass} ${status} ${active ? 'active' : ''}" style="--route-color:${color};opacity:1;filter:none"><span class="pulse-ring ring-a"></span><span class="pulse-ring ring-b"></span><div class="pin-badge" style="background:${color};color:${color};opacity:1;filter:none"><span class="num">${number}</span></div>${status === 'passed' ? '<span class="route-complete-check" aria-hidden="true">✓</span>' : ''}</div>`,
         );
         pin.marker.options.set('iconLayout', layout);
         pin.marker.options.set('iconShape', active ? PIN_SHAPE : DOT_SHAPE);
@@ -351,9 +323,8 @@
       if (dataCredit) dataCredit.hidden = true;
     }
 
-    async function requestWalkingRoute() {
-      if (!visible || !map || !route || renderedRoute !== route) return;
-      removeRouteLayer();
+    async function retryWalkingRoute() {
+      if (!visible || !map || !route || renderedRoute !== route || routeRequest) return;
       const request = new AbortController();
       routeRequest = request;
       const startView = viewChange;
@@ -362,50 +333,42 @@
       showFeedback('Загружаем маршрут…');
 
       try {
-        const data = await loadRouteData(route, request.signal);
+        const updated = await onRetryRoute(request.signal);
         if (routeRequest !== request || !visible) return;
-        if (request.signal.aborted) throw new Error('Walking path request timed out');
+        if (!updated || request.signal.aborted) throw new Error('Route unavailable');
+        route = updated;
+        renderRoute(fitOnArrival && startView === viewChange);
+      } catch {
+        if (routeRequest === request) showFeedback('Не удалось обновить маршрут.', retryWalkingRoute);
+      } finally {
+        clearTimeout(timeout);
+        if (routeRequest === request) routeRequest = null;
+      }
+    }
 
-        let pointBounds;
-        if (data.points) {
-          const nextRoute = onRoutePoints(route.id, data.points);
-          if (nextRoute) {
-            const updated = mapRoute(nextRoute);
-            if (updated.key !== route.key) {
-              route = updated;
-              pointBounds = renderMarkers();
-            }
-          }
-        }
-
-        const canFit = fitOnArrival && startView === viewChange;
-        if (data.walkGeoJson == null) {
-          if (canFit && pointBounds) fitRoute(pointBounds);
-          showFeedback('Пешеходная линия ещё не опубликована.', requestWalkingRoute);
-          return;
-        }
-
-        const { paths, usesOpenStreetMap } = readWalkGeoJson(data.walkGeoJson);
+    function renderWalkingRoute() {
+      if (!route.walkGeometry) {
+        showFeedback(route.walkUnavailable ? 'Пешеходный маршрут недоступен.' : 'Пешеходная линия ещё не опубликована.', retryWalkingRoute);
+        return null;
+      }
+      try {
+        const { parts, usesOpenStreetMap } = route.walkGeometry;
         const layer = new api.GeoObjectCollection();
-        for (const path of paths) layer.add(new api.Polyline(path, {}, {
+        for (const { path } of parts) layer.add(new api.Polyline(path, {}, {
           strokeColor:'#f8eddd',strokeWidth:8,strokeOpacity:.80,openHintOnHover:false,openBalloonOnClick:false
         }));
-        for (const path of paths) layer.add(new api.Polyline(path, {}, {
+        for (const { path } of parts) layer.add(new api.Polyline(path, {}, {
           strokeColor:route.color,strokeWidth:4,strokeOpacity:.88,strokeStyle:'shortdash',openHintOnHover:false,openBalloonOnClick:false
         }));
         routeLayer = layer;
         map.geoObjects.add(layer);
         if (dataCredit) dataCredit.hidden = !usesOpenStreetMap;
-        const pointMessage = data.pointsUnavailable ? 'Точки из API недоступны.' : 'Точки ещё не опубликованы.';
-        showFeedback(data.points ? '' : pointMessage, data.points ? undefined : requestWalkingRoute);
-        if (canFit) fitRoute(layer.getBounds());
+        showFeedback('');
+        return layer.getBounds();
       } catch {
-        if (routeRequest !== request) return;
         removeRouteLayer();
-        showFeedback('Пешеходный маршрут недоступен.', requestWalkingRoute);
-      } finally {
-        clearTimeout(timeout);
-        if (routeRequest === request) routeRequest = null;
+        showFeedback('Пешеходный маршрут недоступен.', retryWalkingRoute);
+        return null;
       }
     }
 
@@ -435,10 +398,10 @@
       return markers.length ? bounds : null;
     }
 
-    function renderRoute() {
-      const bounds = renderMarkers();
-      void requestWalkingRoute();
-      if (bounds && !focusPending) fitRoute(bounds);
+    function renderRoute(fit = true) {
+      const pointBounds = renderMarkers();
+      const lineBounds = renderWalkingRoute();
+      if (fit && !focusPending && !focusObjectPending) fitRoute(lineBounds || pointBounds);
     }
 
     function scheduleLayout() {
@@ -468,25 +431,10 @@
       });
     }
 
-    function mapRoute(nextRoute) {
-      const points = nextRoute.points.map(point => ({
-        id: point.id,
-        coord: isCoordinate(point.coord) ? [...point.coord] : null,
-        walkCoord: isCoordinate(point.walkCoord) ? [...point.walkCoord] : null,
-        name: point.name,
-        address: point.address,
-      }));
-      const color = /^#[\da-f]{6}$/i.test(nextRoute.color) ? nextRoute.color : DEFAULT_COLOR;
-      const colorClass = /^c[1-4]$/.test(nextRoute.colorClass) ? nextRoute.colorClass : '';
-      const { id, name } = nextRoute;
-      const key = JSON.stringify([id, name, color, colorClass, points]);
-      return { key, id, name, color, colorClass, points };
-    }
-
     function setRoute(nextRoute) {
-      const next = mapRoute(nextRoute);
-      if (next.key === route?.key) return;
-      route = next;
+      if (nextRoute === route) return;
+      route = nextRoute;
+      renderedRoute = null;
       focusObjectPending = false;
       clearObject();
       hideHint();
@@ -499,7 +447,7 @@
       visible = true;
       mapFailed = false;
       setRoute(nextRoute);
-      if (reopening && map && route === renderedRoute) { updateObject(); void requestWalkingRoute(); }
+      if (reopening && map && route === renderedRoute) updateObject();
       scheduleLayout();
     }
 

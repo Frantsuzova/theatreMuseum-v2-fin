@@ -73,11 +73,11 @@ let homeReturnState=null;
 let routeChoiceExpanded=false,routeDetailOrigin='routes';
 let mapSource='intro', routeListOrigin='intro';
 let routes=[];
-let loadingRoutes=false;
+let routeListRequest=null;
 const routeMap=window.createYandexRouteMap?.({
  container:$('ymap'), context:$('mapContext'), sheet:pointSheet, feedback:$('mapFeedback'),
- dataCredit:$('mapDataCredit'), onPointSelect:selectPoint, onRoutePoints:applyPublishedPoints,
- loadRouteData:window.loadMuseumMapRoute, loadMapConfig:window.loadMuseumMapConfig,
+ dataCredit:$('mapDataCredit'), onPointSelect:selectPoint, onRetryRoute:reloadWalk,
+ loadMapConfig:window.loadMuseumMapConfig,
  onObjectFocus:()=>closeSheet(false),
  onReady:()=>{
    geoAction.disabled=!navigator.geolocation;
@@ -150,12 +150,16 @@ function presentRoute(published,index){
    blurb:published.summary||published.intro,
  },published.points||[]);
 }
-function applyPublishedPoints(id,points){
- const current=route(id);
- if(!current||selectedRoute!==id)return null;
- const updated=withPublishedPoints(current,points);
- routes=routes.map(item=>item.id===id?updated:item);
- markViewed(id,selectedPoints[id]);
+async function reloadWalk(signal){
+ const current=route();
+ const published=await window.loadMuseumRoutes(signal);
+ if(signal.aborted||yandexScreen.hidden||route()!==current)return null;
+ const next=published.find(item=>item.id===current.id);
+ if(!next?.points?.length)return null;
+ const index=routes.indexOf(current);
+ const updated=presentRoute(next,index);
+ routes[index]=updated;
+ markViewed(updated.id,selectedPoints[updated.id]);
  if(pointStoryOverlay?.classList.contains('open'))pointStoryScroll?.removeAttribute('data-point-key');
  updateRouteUI();
  return updated;
@@ -183,27 +187,30 @@ function renderRouteChoices(items){
  if(routeSelectDetail.parentElement===routeChoiceList)routeChoiceList.after(routeSelectDetail);
  routeChoiceList.innerHTML=items.map(r=>`<button class="route-choice" data-route="${escapeMarkup(r.id)}" type="button" aria-expanded="false"><span class="route-choice-badge ${r.colorClass}">${routeNumber(r)}</span><span class="route-choice-text"><em>${escapeMarkup(r.name)}</em>${r.blurb?`<span class="route-choice-hook">${escapeMarkup(r.blurb)}</span>`:''}</span></button>`).join('');
 }
+function displayRoutes(){
+ renderRouteChoices(routes);
+ updateRouteUI();
+ updateRouteReturn();
+ setRouteListStatus(routes.length?'':'Пока нет опубликованных маршрутов.',!routes.length);
+}
 async function refreshRoutes(){
- if(loadingRoutes)return;
- loadingRoutes=true;
+ if(routeListRequest)return;
  const controller=new AbortController();
+ routeListRequest=controller;
  const timeout=setTimeout(()=>controller.abort(),12000);
  renderRouteChoices([]);
  setRouteListStatus('Загружаем маршруты…');
  try{
    const published=await window.loadMuseumRoutes(controller.signal);
-   if(!yandexScreen.hidden)return;
+   if(routeListRequest!==controller)return;
    routes=published.map(presentRoute);
    selectedRoute=savedRoute(selectedRoute)?.id??routes[0]?.id??selectedRoute;
-   renderRouteChoices(routes);
-   updateRouteUI();
-   updateRouteReturn();
-   setRouteListStatus(routes.length?'':'Пока нет опубликованных маршрутов.',!routes.length);
+   displayRoutes();
  }catch{
-   setRouteListStatus('Не удалось загрузить маршруты.',true);
+   if(routeListRequest===controller)setRouteListStatus('Не удалось загрузить маршруты.',true);
  }finally{
    clearTimeout(timeout);
-   loadingRoutes=false;
+   if(routeListRequest===controller)routeListRequest=null;
  }
 }
 function show(name,source='intro'){
@@ -215,10 +222,13 @@ function show(name,source='intro'){
  introScreen.hidden=name!=='intro'; if(prologueScreen)prologueScreen.hidden=name!=='prologue'; routesScreen.hidden=name!=='routes'; yandexScreen.hidden=name!=='yandex';
  if(name==='prologue')requestAnimationFrame(fitPrologueLayout);
  if(name==='routes'){
-   void refreshRoutes();
+   if(source==='yandex'||!routes.length)void refreshRoutes();
+   else displayRoutes();
    requestAnimationFrame(fitRouteSelectLayout);
  }
  if(name==='yandex'){
+   routeListRequest?.abort();
+   routeListRequest=null;
    markViewed(selectedRoute,point().id);
    mapSource=source;
    closeDrawer();
@@ -330,13 +340,18 @@ function renderDrawerList(){
  updateDrawerHint();
 }
 function updateStepEstimate(){
- const r=route();
+ const r=route(),estimate=$('estimatedSteps');
+ if(!estimate)return;
+ if(!r.walkGeometry){
+   estimate.textContent='—';
+   return;
+ }
  let distance=0;
  for(let i=1;i<r.points.length;i++){
    if(passed.has(pointKey(r.id,r.points[i-1].id))&&passed.has(pointKey(r.id,r.points[i].id)))distance+=haversine(r.points[i-1].coord,r.points[i].coord)*1.25;
  }
  const steps=Math.round(distance/.75),formatter=new Intl.NumberFormat('ru-RU');
- if($('estimatedSteps'))$('estimatedSteps').textContent=`${formatter.format(steps)} шагов`;
+ estimate.textContent=`${formatter.format(steps)} шагов`;
 }
 function setDrawerTab(tab){
  drawerTabs.forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));

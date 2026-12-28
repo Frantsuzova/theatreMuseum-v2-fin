@@ -87,23 +87,23 @@
       summary: text(document.shortDescription),
       intro: text(document.intro),
       context: text(document.context),
-      walkGeoJson: document.walkGeoJson ?? null,
+      walkGeometry: null,
+      walkUnavailable: false,
     };
+    if (document.walkGeoJson != null) {
+      try {
+        route.walkGeometry = prepareWalkGeometry(document.walkGeoJson);
+      } catch {
+        route.walkUnavailable = true;
+      }
+    }
     try {
-      return { ...route, points: readPoints(document.points, Boolean(route.walkGeoJson)), pointsUnavailable: false };
+      return { ...route, points: readPoints(document.points, Boolean(route.walkGeometry)), pointsUnavailable: false };
     } catch {
       return { ...route, points: null, pointsUnavailable: true };
     }
   }
 
-  async function loadMuseumMapRoute({ id }, signal) {
-    const routes = await loadMuseumRoutes(signal);
-    const route = routes.find(item => item.id === id);
-    if (!route) throw new Error('Published route not found');
-    return route;
-  }
-
   window.loadMuseumRoutes = loadMuseumRoutes;
-  window.loadMuseumMapRoute = loadMuseumMapRoute;
   window.loadMuseumMapConfig = loadMuseumMapConfig;
 })();
