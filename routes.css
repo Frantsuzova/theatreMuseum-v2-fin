@@ -9,6 +9,9 @@
 #routesScreen .kicker{color:#962e2a!important;font-size:11px!important;letter-spacing:.16em!important;line-height:1.5!important;}
 #routesScreen .route-select-head h2{color:#302627!important;font-size:32px!important;margin:3px 0 0!important;}
 #routesScreen .route-select-main{padding:22px 22px max(130px,env(safe-area-inset-bottom))!important;min-height:0!important;z-index:3!important;}
+#routeListStatus{margin:0 0 14px;color:#403336;font-size:16px;line-height:1.55;}
+#retryRouteList[hidden]{display:none!important;}
+#routesScreen .route-start-inline:disabled{opacity:.55;cursor:default;}
 #routesScreen .route-select-intro{color:#403336!important;font-size:16px!important;line-height:1.55!important;margin:0 0 24px!important;max-width:none!important;text-align:left!important;}
 #routesScreen .route-choice-grid{gap:0!important;}
 #routesScreen .route-choice{position:relative!important;display:grid!important;grid-template-columns:43px minmax(0,1fr) 18px!important;gap:12px!important;min-height:96px!important;height:auto!important;padding:18px 0!important;border:0!important;border-bottom:1px solid rgba(150,46,42,.24)!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;text-align:left!important;transition:background .25s ease!important;}

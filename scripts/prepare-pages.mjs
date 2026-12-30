@@ -27,6 +27,8 @@ const publicFiles = [
   'routes.css',
   'styles.css',
   'sw.js',
+  'walk.demo.js',
+  'walk.progress.js',
 ];
 
 const htmlEntities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };

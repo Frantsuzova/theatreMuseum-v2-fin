@@ -10145,7 +10145,7 @@ html,body{width:100%;height:100%;margin:0;background:#dfd5c5}
 .route-full-track input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:15px;height:15px;border-radius:50%;border:3px solid #fff5e1;background:#962e2a;box-shadow:0 1px 4px rgba(150,46,42,.35)}
 .route-full-track input[type=range]::-moz-range-thumb{width:10px;height:10px;border-radius:50%;border:3px solid #fff5e1;background:#962e2a;box-shadow:0 1px 4px rgba(150,46,42,.35)}
 .route-full-track small{font-size:12px!important;letter-spacing:.03em;color:#715654!important}
-.step-estimate{display:flex!important;align-items:baseline!important;justify-content:space-between!important;margin:8px 1px 16px!important;padding:8px 4px 11px!important;border:0!important;border-bottom:1px solid rgba(150,46,42,.28)!important;border-radius:0!important;background:none!important;box-shadow:none!important;gap:12px!important}
+.step-estimate{display:flex!important;flex-wrap:wrap;align-items:baseline!important;justify-content:space-between!important;margin:8px 1px 16px!important;padding:8px 4px 11px!important;border:0!important;border-bottom:1px solid rgba(150,46,42,.28)!important;border-radius:0!important;background:none!important;box-shadow:none!important;gap:12px!important}
 .step-estimate-label{font-size:12px!important;letter-spacing:.06em!important;color:#76605a!important}
 .step-estimate strong{font-size:20px!important;line-height:1.1!important;font-weight:700!important;color:#962e2a!important;white-space:nowrap}
 @media(min-width:700px) and (max-width:1199px){.intro-content-stack .intro-copy p{font-size:19px!important;width:min(42vw,320px)!important;max-width:320px!important}}
@@ -11764,6 +11764,15 @@ body.walk-wide #yandexScreen #pointSheet:not(.closed){max-height:calc(100% - var
   font-size:12px;
 }
 .map-feedback[hidden]{display:none!important}
+.geo-status{color:#594638;font:500 12px/1.35 var(--body-font),sans-serif}
+.geo-action:disabled{opacity:.55;cursor:default}
+#ymap .map-user-position{
+  position:absolute;left:0;top:0;transform:translate(-50%,-50%);box-sizing:border-box;
+  width:16px;height:16px;border:3px solid #fff8ed;border-radius:50%;
+  background:#352c29!important;box-shadow:0 0 0 5px #352c2926,0 2px 6px #352c2959;
+  pointer-events:none;
+}
+#ymap.approximate-location .map-user-position{opacity:.65!important}
 .map-retry{border:0;background:none;color:inherit;text-decoration:underline;font:inherit;cursor:pointer;padding:2px 5px;min-height:32px}
 .map-data-credit{grid-column:1/-1;justify-self:start;pointer-events:auto;color:inherit;font-size:11px}
 .map-data-credit[hidden]{display:none!important}
@@ -11830,3 +11839,28 @@ body.walk-wide #yandexScreen #pointSheet:not(.closed){max-height:calc(100% - var
 #mapContext .map-object-button:disabled{opacity:.55;cursor:default}
 #mapContext .map-object-button:focus-visible{outline:2px solid #962e2a;outline-offset:2px;border-radius:4px}
 
+.route-list-item.here .status{
+  background:#352c29;color:#fff8ed!important;padding:4px 8px;border-radius:12px;white-space:nowrap;
+}
+.route-pin-layout.active.passed{--route-color:#346550!important}
+.route-pin-layout.active.passed .pin-badge{
+  background:#346550!important;color:#346550!important;border-color:#fff7e7!important;
+}
+.route-pin-layout.active.passed .num{color:#254c39!important}
+#ymap:not(.approximate-location):has(.route-pin-layout.at-stop:not(.active)) .map-user-position{display:none}
+#ymap:not(.approximate-location) .route-pin-layout.at-stop:not(.active) .pin-badge{
+  outline:2px solid #352c29;outline-offset:3px;
+  box-shadow:0 0 0 4px #fff8ed,0 0 0 9px #352c2926,0 3px 8px #352c2933!important;
+}
+
+  #walkDemo{grid-column:1/-1;display:grid;gap:8px;padding-top:8px;border-top:1px solid #c8ad8b;color:#352c29;font:600 13px/1.3 var(--body-font),sans-serif}
+  #walkDemo header,#walkDemo nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  #walkDemo nav[hidden]{display:none}
+  #walkDemo .source{display:flex;padding:3px;border-radius:12px;background:#e8d8c3}
+  #walkDemo .source button{border:0;background:transparent;padding:4px 10px;min-height:28px;white-space:nowrap}
+  #walkDemo .source button[aria-pressed=true]{background:#fff8ed;color:#87322b;box-shadow:0 1px 3px #352c2926}
+  #walkDemo output{font-size:12px;margin-left:auto;font-variant-numeric:tabular-nums}
+  #walkDemo button,#walkDemo select{flex:auto;min-height:32px;border:1px solid #c8ad8b;border-radius:9px;padding:4px 8px;background:#fff8ed;color:#352c29;font:inherit;cursor:pointer}
+  #walkDemo #demoPlay{background:#87322b;color:#fff8ed;border-color:#87322b}
+  #walkDemo progress{width:100%;height:6px;accent-color:#526b55}
+  @media(min-width:700px){#walkDemo{grid-template-columns:1fr auto;align-items:center}#walkDemo progress{grid-column:1/-1}}
