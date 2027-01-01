@@ -10785,10 +10785,10 @@ body.type-original p,body.type-original figcaption,body.type-original .gallery-c
 .photo-exposure img{animation:archiveDevelop .75s ease both!important}
 @keyframes paperExposure{from{opacity:.2}to{opacity:0}}
 @keyframes archiveDevelop{from{opacity:.65;filter:sepia(.25) contrast(.85);transform:scale(.995)}to{opacity:1;filter:none;transform:none}}
-.story-section .story-columns p:first-child{font-weight:500!important;font-size:19px!important;line-height:1.6!important}
+.story-section .story-columns p[data-history-lead]{font-weight:500!important;font-size:19px!important;line-height:1.6!important}
 .story-section .story-columns p+p{margin-top:24px!important}
-.story-section .story-columns p:last-child:not(:first-child){padding:18px 20px!important;background:rgba(238,227,207,.55);border-left:2px solid var(--wine-800);border-radius:0 10px 10px 0}
-.story-context-copy p:nth-child(2){padding-left:18px!important;border-left:1px solid rgba(150,46,42,.35)}
+.story-section .story-columns p[data-history-accent]{padding:18px 20px!important;background:rgba(238,227,207,.55);border-left:2px solid var(--wine-800);border-radius:0 10px 10px 0}
+.story-context-copy p[data-context-accent]{padding-left:18px!important;border-left:1px solid rgba(150,46,42,.35)}
 .story-fact{background:#f3ead9!important;border:0!important;border-top:1px solid rgba(150,46,42,.3)!important;border-bottom:1px solid rgba(150,46,42,.3)!important;border-radius:0!important;padding:24px 18px!important}
 .story-fact .street-proportion{display:grid;grid-template-columns:1fr 18px 1fr;gap:12px;align-items:center;margin:20px 0 24px}
 .street-proportion b{font-size:44px;font-family:var(--heading-font);font-weight:400;color:var(--wine-800);line-height:1}
@@ -10814,7 +10814,7 @@ body.type-original p,body.type-original figcaption,body.type-original .gallery-c
 #walkGuideModal .guide-footer-colombina{height:clamp(100px,18dvh,175px)!important;width:clamp(110px,20dvh,180px)!important;max-height:175px!important}
 @media(max-height:650px){#walkGuideModal .guide-footer-colombina{height:85px!important;width:95px!important}}
 /* The ending retains a writing margin and a cursor, with no animated text. */
-.story-section .story-columns p:last-child:not(:first-child)::after{content:"";display:inline-block;width:1.5px;height:.9em;margin-left:5px;vertical-align:-.05em;background:var(--wine-800);animation:chapterCaret .7s step-end 8 forwards}
+.story-section .story-columns p[data-history-accent]::after{content:"";display:inline-block;width:1.5px;height:.9em;margin-left:5px;vertical-align:-.05em;background:var(--wine-800);animation:chapterCaret .7s step-end 8 forwards}
 .info-story-article .story-quote{background:#962e2a!important;color:#f4e6c8!important;border:0!important;border-radius:14px!important;padding:30px 24px!important;position:relative;box-shadow:inset 0 0 0 1px rgba(235,202,121,.25)}
 .info-story-article .story-quote p{color:#f4e6c8!important;font-size:19px!important;line-height:1.65!important}
 .info-story-article .story-quote .story-quote-mark{position:static!important;display:block!important;margin:0 0 12px!important;color:#ebca79!important;font-size:58px!important;line-height:.65!important}
@@ -10832,7 +10832,7 @@ body.type-original p,body.type-original figcaption,body.type-original .gallery-c
 .story-reading-meter{height:3px;margin-top:12px;border-radius:3px;background:rgba(150,46,42,.13);overflow:hidden;width:100%}
 .story-reading-meter>span{display:block;height:100%;background:#962e2a;transform:scaleX(0);transform-origin:left;transition:transform .14s linear}
 /* Cursor lives in the paragraph nearest the viewport reading anchor. */
-.story-rule-first.story-visible>span::after,.story-section .story-columns p:last-child:not(:first-child)::after{display:none!important}
+.story-rule-first.story-visible>span::after,.story-section .story-columns p[data-history-accent]::after{display:none!important}
 .story-columns p,.story-context-copy p{position:relative}
 .story-columns p.reading-current::after,.story-context-copy p.reading-current::after{content:""!important;display:inline-block!important;width:1.5px;height:.9em;background:#962e2a;margin-left:5px;vertical-align:-.05em;animation:readingCaret .8s step-end infinite!important}
 @keyframes readingCaret{0%,49%{opacity:1}50%,100%{opacity:0}}
@@ -11864,3 +11864,11 @@ body.walk-wide #yandexScreen #pointSheet:not(.closed){max-height:calc(100% - var
   #walkDemo #demoPlay{background:#87322b;color:#fff8ed;border-color:#87322b}
   #walkDemo progress{width:100%;height:6px;accent-color:#526b55}
   @media(min-width:700px){#walkDemo{grid-template-columns:1fr auto;align-items:center}#walkDemo progress{grid-column:1/-1}}
+
+/* CMS v26: optional attribution within the approved quote frame. */
+#pointStoryScroll .story-quote .published-quote-credit{display:block!important;margin:16px 0 0!important;font-family:var(--body-font)!important;font-size:13px!important;font-style:normal!important;text-transform:none!important;letter-spacing:normal!important;line-height:1.55!important;color:inherit!important;opacity:.85!important;white-space:normal;overflow-wrap:anywhere}
+
+/* Optional content must not leave empty blocks even under older layout rules. */
+#routeDetailSubtitle[hidden],#routeDetailModal .route-context-section[hidden],#routeDetailModal .route-cast-section[hidden],#routeDetailModal .route-audio-note[hidden],#pointSheet .point-summary[hidden],#pointSheet #mapPointText[hidden],#pointSheet #pointReadMore[hidden],#pointSheet #openPointStory[hidden],#pointSheet .audio-heading[hidden],#pointSheet .audio-player[hidden]{display:none!important}
+
+#routeDetailLong[hidden]{display:none!important}
