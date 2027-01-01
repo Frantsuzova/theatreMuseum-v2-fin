@@ -159,7 +159,8 @@ async function reloadWalk(signal){
  const published=await window.loadMuseumRoutes(signal);
  if(signal.aborted||yandexScreen.hidden||route()!==current)return null;
  const next=published.find(item=>item.id===current.id);
- if(!next?.points?.length)return null;
+ if(!next){show('routes','yandex');return null;}
+ if(!next.points?.length)return null;
  const index=routes.indexOf(current);
  const updated=presentRoute(next,index);
  routes[index]=updated;
@@ -208,6 +209,7 @@ async function refreshRoutes(){
  const controller=new AbortController();
  routeListRequest=controller;
  const timeout=setTimeout(()=>controller.abort(),12000);
+ if(routeDetailModal&&!routeDetailModal.hidden)closeContentModal(routeDetailModal);
  renderRouteChoices([]);
  setRouteListStatus('Загружаем маршруты…');
  try{
@@ -216,6 +218,7 @@ async function refreshRoutes(){
    routes=published.map(presentRoute);
    selectedRoute=savedRoute(selectedRoute)?.id??routes[0]?.id??selectedRoute;
    displayRoutes();
+   return true;
  }catch{
    if(routeListRequest===controller)setRouteListStatus('Не удалось загрузить маршруты.',true);
  }finally{
@@ -232,8 +235,7 @@ function show(name,source='intro'){
  introScreen.hidden=name!=='intro'; if(prologueScreen)prologueScreen.hidden=name!=='prologue'; routesScreen.hidden=name!=='routes'; yandexScreen.hidden=name!=='yandex';
  if(name==='prologue')requestAnimationFrame(fitPrologueLayout);
  if(name==='routes'){
-   if(source==='yandex'||!routes.length)void refreshRoutes();
-   else displayRoutes();
+   void refreshRoutes();
    requestAnimationFrame(fitRouteSelectLayout);
  }
  if(name==='yandex'){
@@ -1020,7 +1022,10 @@ window.addEventListener('pagehide',pauseWalk);
 window.addEventListener('pageshow',startGeoWatch);
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden)pauseWalk();
- else startGeoWatch();
+ else {
+   startGeoWatch();
+   if(!routesScreen.hidden)void refreshRoutes();
+ }
 });
 function formatTime(s){if(!isFinite(s))return'00:00';return`${String(Math.floor(s/60)).padStart(2,'0')}:${String(Math.floor(s%60)).padStart(2,'0')}`}
 function resetAudio(){audio.pause();audio.currentTime=0;audioPlay.classList.remove('playing');audioSeek.value=0;audioCurrent.textContent='00:00'}
@@ -1047,9 +1052,12 @@ function rememberHomeOrigin(){
  rememberWalk();
  show('intro');
 }
-function restoreHomeOrigin(){
+async function restoreHomeOrigin(){
+ // A saved walk is not a publication: always check the current public list.
+ if(!await refreshRoutes()){show('routes');return;}
+ if(introScreen.hidden)return;
  const r=savedRoute(homeReturnState?.routeId),p=homeReturnPoint(r);
- if(!p)return;
+ if(!p){show('routes');return;}
  selectedRoute=r.id;
  selectedPoints[r.id]=p.id;
  show('yandex','intro');if(homeReturnState.sheetOpen)openSheet();
