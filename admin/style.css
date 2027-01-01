@@ -75,3 +75,15 @@
 .route-pill-hidden{background:#eee9e2;color:#71645b}
 .route-lifecycle-card>.actions{justify-content:flex-end;flex-shrink:0;max-width:45%;padding-top:2px}
 @media(max-width:720px){.route-lifecycle-card>.actions{max-width:100%;justify-content:flex-start}.route-card-copy h3 .pill{margin:5px 0 0}.route-filters{gap:6px}}
+
+/* v27: editor flow and explicit context accent. */
+.editor-footer{align-items:center;flex-wrap:wrap}
+.editor-footer>p{margin:0;flex:1 1 200px;line-height:1.5}
+.editor-footer>.actions{flex:1 1 auto;justify-content:flex-end}
+.publish-footer{border-top:2px solid #d5c8bc}
+.publish-footer p{margin:5px 0 0;line-height:1.5}
+.context-accent-field{border-left:2px solid rgba(150,46,42,.55);padding-left:16px;margin:18px 0}
+.preview .context-preview-accent{border-left:1px solid rgba(150,46,42,.55);padding-left:18px}
+.legacy-intro{margin:16px 0;border:1px solid #e4d9cd;border-radius:8px;padding:12px}
+.legacy-intro summary{cursor:pointer;color:#796a5e;font-weight:600}
+@media(max-width:720px){.editor-footer>.actions{justify-content:flex-start;flex-basis:auto}.editor-footer>p{flex-basis:auto}.editor-footer .btn{white-space:normal}}
