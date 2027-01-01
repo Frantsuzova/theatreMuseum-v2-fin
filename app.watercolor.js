@@ -75,7 +75,8 @@ let homeReturnState=null;
 let routeChoiceExpanded=false,routeDetailOrigin='routes';
 let mapSource='intro', routeListOrigin='intro';
 let routes=[];
-let routeListRequest=null;
+let routeListRequest=null, lastRouteCheck=0, appliedSnapshot=null, pendingSnapshot=null;
+let hasCatalog=false;
 const routeMap=window.createYandexRouteMap?.({
  container:$('ymap'), context:$('mapContext'), sheet:pointSheet, feedback:$('mapFeedback'),
  dataCredit:$('mapDataCredit'), onPointSelect:selectPoint, onRetryRoute:reloadWalk,
@@ -125,11 +126,8 @@ function withPublishedPoints(routeData,points){
    }
    return {
      ...published,
-     currentName:published.currentName||legacy?.currentName,
-     summary:published.summary||legacy?.summary,
+     // Контент опубликованной версии — источник истины; старые тексты не подмешиваем.
      audio:legacy?.audio||'',
-     story:legacy?.story,
-     images:legacy?.images,
    };
  });
  const updated={...routeData,points:enriched};
@@ -156,7 +154,7 @@ function presentRoute(published,index){
 }
 async function reloadWalk(signal){
  const current=route();
- const published=await window.loadMuseumRoutes(signal);
+ const published=(await window.syncMuseumSnapshot(signal)).items;
  if(signal.aborted||yandexScreen.hidden||route()!==current)return null;
  const next=published.find(item=>item.id===current.id);
  if(!next){show('routes','yandex');return null;}
@@ -196,7 +194,7 @@ function setRouteListStatus(message='',retry=false){
 function renderRouteChoices(items){
  routeSelectDetail.hidden=true;
  if(routeSelectDetail.parentElement===routeChoiceList)routeChoiceList.after(routeSelectDetail);
- routeChoiceList.innerHTML=items.map(r=>`<button class="route-choice" data-route="${escapeMarkup(r.id)}" type="button" aria-expanded="false"><span class="route-choice-badge ${r.colorClass}">${routeNumber(r)}</span><span class="route-choice-text"><em>${escapeMarkup(r.name)}</em>${r.blurb?`<span class="route-choice-hook">${escapeMarkup(r.blurb)}</span>`:''}</span></button>`).join('');
+ routeChoiceList.innerHTML=items.map(r=>`<button class="route-choice" data-route="${escapeMarkup(r.id)}" type="button" aria-expanded="false"><span class="route-choice-badge ${r.colorClass}">${routeNumber(r)}</span><span class="route-choice-text"><em>${escapeMarkup(r.name)}</em>${r.slogan?`<span class="route-choice-hook">${escapeMarkup(r.slogan)}</span>`:''}</span></button>`).join('');
 }
 function displayRoutes(){
  renderRouteChoices(routes);
@@ -204,27 +202,65 @@ function displayRoutes(){
  updateRouteReturn();
  setRouteListStatus(routes.length?'':'Пока нет опубликованных маршрутов.',!routes.length);
 }
-async function refreshRoutes(){
- if(routeListRequest)return;
- const controller=new AbortController();
- routeListRequest=controller;
- const timeout=setTimeout(()=>controller.abort(),12000);
- if(routeDetailModal&&!routeDetailModal.hidden)closeContentModal(routeDetailModal);
- renderRouteChoices([]);
- setRouteListStatus('Загружаем маршруты…');
- try{
-   const published=await window.loadMuseumRoutes(controller.signal);
-   if(routeListRequest!==controller)return;
-   routes=published.map(presentRoute);
-   selectedRoute=savedRoute(selectedRoute)?.id??routes[0]?.id??selectedRoute;
-   displayRoutes();
-   return true;
- }catch{
-   if(routeListRequest===controller)setRouteListStatus('Не удалось загрузить маршруты.',true);
- }finally{
-   clearTimeout(timeout);
-   if(routeListRequest===controller)routeListRequest=null;
+function applySnapshot(snapshot){
+ if(!snapshot)return;
+ const currentId=route()?.id;
+ const stillPublished=snapshot.items.some(item=>item.id===currentId);
+ // Keep the exact edition of an ongoing walk or an open detailed card.
+ // An authoritative unpublication is the exception: it must disappear online.
+ if(hasCatalog&&(!yandexScreen.hidden||routeDetailModal.classList.contains('open'))&&stillPublished){
+   pendingSnapshot=snapshot;return;
  }
+ pendingSnapshot=null;
+ const unchanged=hasCatalog&&appliedSnapshot?.identity===snapshot.identity&&appliedSnapshot?.missingSignatures===snapshot.missingSignatures;
+ if(unchanged){
+   // Refresh ephemeral media links without replacing the UI or resetting progress.
+   for(const r of routes){
+     const latest=snapshot.items.find(item=>item.id===r.id);
+     if(!latest)continue;
+     r.cast=latest.cast;
+     for(const p of r.points){const next=latest.points?.find(q=>q.id===p.id);if(next)p.images=next.images;}
+   }
+   appliedSnapshot=snapshot;return;
+ }
+ const wasWalking=!yandexScreen.hidden;
+ const oldScroll=routesScreen.querySelector('.route-select-main');
+ const scrollTop=oldScroll?.scrollTop||0;
+ if(routeDetailModal.classList.contains('open')&&!stillPublished)closeContentModal(routeDetailModal);
+ if(!stillPublished)routeChoiceExpanded=false;
+ routes=snapshot.items.map(presentRoute);
+ selectedRoute=savedRoute(selectedRoute)?.id??routes[0]?.id??'';
+ hasCatalog=true;appliedSnapshot=snapshot;
+ if(wasWalking&&!stillPublished){show('routes','yandex');}
+ displayRoutes();
+ if(oldScroll)oldScroll.scrollTop=scrollTop;
+}
+function refreshRoutes(force=false){
+ if(routeListRequest)return routeListRequest;
+ if(pendingSnapshot&&yandexScreen.hidden&&!routeDetailModal.classList.contains('open'))applySnapshot(pendingSnapshot);
+ if(!force&&hasCatalog&&Date.now()-lastRouteCheck<120000)return Promise.resolve(true);
+ routeListRequest=(async()=>{
+   if(!hasCatalog){
+     const cached=await window.readMuseumSnapshot();
+     if(cached)applySnapshot(cached);
+     else setRouteListStatus('Загружаем маршруты…');
+   }
+   lastRouteCheck=Date.now();
+   const controller=new AbortController();
+   const timeout=setTimeout(()=>controller.abort(),12000);
+   try{
+     const fresh=await window.syncMuseumSnapshot(controller.signal);
+     applySnapshot(fresh);
+     if(hasCatalog)setRouteListStatus(routes.length?'':'Пока нет опубликованных маршрутов.',!routes.length);
+     return true;
+   }catch{
+     if(!hasCatalog)setRouteListStatus('Не удалось загрузить маршруты. Для первого запуска нужен интернет.',true);
+     else setRouteListStatus('Сохранённые маршруты. Для карты требуется интернет.',true);
+     // A failed request never overwrites a valid locally saved catalog.
+     return hasCatalog;
+   }finally{clearTimeout(timeout);}
+ })().finally(()=>{routeListRequest=null;});
+ return routeListRequest;
 }
 function show(name,source='intro'){
  if(name==='yandex'&&!point())name='routes';
@@ -235,12 +271,11 @@ function show(name,source='intro'){
  introScreen.hidden=name!=='intro'; if(prologueScreen)prologueScreen.hidden=name!=='prologue'; routesScreen.hidden=name!=='routes'; yandexScreen.hidden=name!=='yandex';
  if(name==='prologue')requestAnimationFrame(fitPrologueLayout);
  if(name==='routes'){
+   if(hasCatalog)updateRouteUI();
    void refreshRoutes();
    requestAnimationFrame(fitRouteSelectLayout);
  }
  if(name==='yandex'){
-   routeListRequest?.abort();
-   routeListRequest=null;
    markViewed(selectedRoute,point().id);
    mapSource=source;
    closeDrawer();
@@ -288,11 +323,13 @@ function updateRouteUI(){
  if(!p)return;
 
  pointSheet.dataset.endpoint=p===r.points[0]?'start':p===r.points.at(-1)?'finish':'';
- pointCounter.textContent=`Точка ${String(r.points.indexOf(p)+1).padStart(2,'0')} из ${String(r.points.length).padStart(2,'0')}`; mapPointTitle.textContent=p.name; if(p.name==='Гостиница «Европа» / Большой зал Филармонии')mapPointTitle.innerHTML='Гостиница «Европа»<br>Большой зал Филармонии'; const now=$('mapPointNow');if(now){now.textContent=p.currentName?`Сегодня: ${p.currentName}`:'';now.hidden=!p.currentName;} const contextRoute=$('contextRoute'),contextAddress=$('contextAddress');if(contextRoute){$('mapContext')?.style.setProperty('--active-route-color',r.color);contextRoute.textContent=routeNumber(r);contextRoute.style.color=r.color;}if(contextAddress)contextAddress.textContent=String(p.address||'').replace(/,\s*Санкт-Петербург\s*$/i,''); mapPointTitle.removeAttribute('data-title-size'); if(mapPointAddress)mapPointAddress.textContent=p.address; mapPointText.textContent=p.summary||pointLorem;
+ pointCounter.textContent=`Точка ${String(r.points.indexOf(p)+1).padStart(2,'0')} из ${String(r.points.length).padStart(2,'0')}`; mapPointTitle.textContent=p.name; if(p.name==='Гостиница «Европа» / Большой зал Филармонии')mapPointTitle.innerHTML='Гостиница «Европа»<br>Большой зал Филармонии'; const now=$('mapPointNow');if(now){now.textContent=p.currentName?`Сегодня: ${p.currentName}`:'';now.hidden=!p.currentName;} const contextRoute=$('contextRoute'),contextAddress=$('contextAddress');if(contextRoute){$('mapContext')?.style.setProperty('--active-route-color',r.color);contextRoute.textContent=routeNumber(r);contextRoute.style.color=r.color;}if(contextAddress)contextAddress.textContent=String(p.address||'').replace(/,\s*Санкт-Петербург\s*$/i,''); mapPointTitle.removeAttribute('data-title-size'); if(mapPointAddress)mapPointAddress.textContent=p.address; mapPointText.textContent=p.summary||'';mapPointText.hidden=!p.summary;
+ const hasStory=!!(p.images?.length||p.story?.quote||['lead','history','accent','context','fact'].some(k=>p.story?.[k]?.length));
+ $('pointReadMore').hidden=!hasStory;$('openPointStory').hidden=!hasStory;mapPointText.closest('.point-summary').hidden=!p.summary&&!hasStory;
  if(peekRouteText)peekRouteText.textContent=`#${routeNumber(r)}`; peekPointNum.textContent=String(r.points.indexOf(p)+1).padStart(2,'0'); peekPointPin.className=`peek-pin route-${r.colorClass}`;
  const audioActLabel=$('audioActLabel');if(audioActLabel)audioActLabel.textContent=`Акт ${r.points.indexOf(p)+1}`;
  if(audio){
-   const nextSrc=p.audio??'./assets/1.mp3';
+   const nextSrc=p.audio||'';
    if(nextSrc&&audio.getAttribute('src')!==nextSrc){
      audio.src=nextSrc;
      resetAudio();
@@ -304,6 +341,7 @@ function updateRouteUI(){
    }
    audioPlay.disabled=!nextSrc;
    audioSeek.disabled=!nextSrc;
+   pointSheet.querySelector('.audio-heading').hidden=!nextSrc;pointSheet.querySelector('.audio-player').hidden=!nextSrc;
  }
  renderDrawerList(); updateMapMarkers();
  if(pointStoryOverlay?.classList.contains('open') && pointStoryScroll.dataset.pointKey!==pointKey(r.id,p.id)) renderPointStory();
@@ -467,29 +505,11 @@ function setContactMode(mode){
 }
 
 function galleryItemsForRoute(r){
- const shots=[
-   {src:'./assets/gallery-photo-canal.png', alt:'Набережная канала в Петербурге', title:'Lorem ipsum dolor', text:'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore.', position:'center center'},
-   {src:'./assets/gallery-photo-arcade.png', alt:'Аркада здания в Петербурге', title:'Dolor sit amet', text:'Consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore.', position:'center center'}
- ];
- const titles=[
-   ['Lorem ipsum dolor','Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore. Pellentesque habitant morbi tristique senectus et netus.'],
-   ['Dolor sit amet','Consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore. Vestibulum congue enim vitae est porttitor, ac vulputate leo facilisis.'],
-   ['Consectetur elit','Lorem ipsum dolor sit amet, consectetur adipiscing elit. Integer vitae justo vel augue. Aenean dictum lectus nec ante ultrices, a dapibus odio luctus.'],
-   ['Adipiscing elit','Curabitur blandit, velit risus maximus tellus, vitae posuere sapien justo non pretium. Mauris interdum massa nec dui mollis, ac tempus magna iaculis.'],
-   ['Sed do eiusmod','Praesent commodo neque at fermentum ultrices. Etiam gravida cursus est at sodales. Duis sit amet erat non tortor tempor sagittis in nec lacus.'],
-   ['Tempor incididunt','Aenean feugiat risus eu semper pulvinar. Donec ut pretium nibh, non aliquet nisi. Aliquam at arcu ut neque molestie volutpat non sed lorem.'],
-   ['Ut labore','Integer suscipit tortor nec turpis faucibus, vitae auctor purus feugiat. Suspendisse potenti. Fusce sed turpis volutpat, aliquet ante non, facilisis velit.'],
-   ['Dolore magna','Morbi feugiat nisi at neque dictum, nec placerat lorem fermentum. Quisque consequat mi sed lectus blandit, sed eleifend orci imperdiet.']
- ];
- return titles.map((entry,index)=>({
-   ...shots[index % 2],
-   title:entry[0],
-   text:entry[1]
- }));
+ return r.points.flatMap(p=>(p.images||[]).map(item=>({...item,title:p.name,position:'center center'})));
 }
 function renderGalleryThumbs(){
  if(!galleryThumbs) return;
- galleryThumbs.innerHTML=galleryState.items.map((item,index)=>`<button class="camera-gallery-thumb ${index===galleryState.activeIndex?'active':''}" type="button" data-gallery-index="${index}" aria-label="Открыть фотографию ${index+1}: ${item.title}"><span class="camera-gallery-thumb-image"><img src="${item.src}" alt=""></span><span class="camera-gallery-thumb-copy"><strong>${String(index+1).padStart(2,'0')}. ${item.title}</strong></span></button>`).join('');
+ galleryThumbs.innerHTML=galleryState.items.map((item,index)=>`<button class="camera-gallery-thumb ${index===galleryState.activeIndex?'active':''}" type="button" data-gallery-index="${index}" aria-label="Открыть фотографию ${index+1}: ${escapeMarkup(item.title)}"><span class="camera-gallery-thumb-image"><img src="${escapeMarkup(item.src)}" alt=""></span><span class="camera-gallery-thumb-copy"><strong>${String(index+1).padStart(2,'0')}. ${escapeMarkup(item.title)}</strong></span></button>`).join('');
 }
 function getGalleryHiddenThumbCount(){
  if(typeof syncGalleryThumbVisibility==='function') return syncGalleryThumbVisibility().hidden;
@@ -711,7 +731,7 @@ function openPointOverlay(overlay){
  if(!overlay) return;
  [pointGalleryOverlay,pointStoryOverlay].forEach(item=>{if(item&&item!==overlay) closePointOverlay(item)});
  overlay.hidden=false;
- if(overlay===pointGalleryOverlay) renderPointGallery();
+ if(overlay===pointGalleryOverlay){if(!galleryItemsForRoute(route()).length){overlay.hidden=true;return;}renderPointGallery();}
  if(overlay===pointStoryOverlay) renderPointStory();
  requestAnimationFrame(()=>{
   if(overlay.hidden)return;
@@ -725,7 +745,7 @@ function openPointOverlay(overlay){
 
 const walkGuideModal=$('walkGuideModal'),routeDetailModal=$('routeDetailModal');
 function openContentModal(modal){if(!modal)return;modal.hidden=false;modal.removeAttribute('hidden');modal.setAttribute('aria-hidden','false');if(modal.id==='walkGuideModal')modal.querySelector('.walk-guide-scroll').scrollTop=0;requestAnimationFrame(()=>modal.classList.add('open'));}
-function closeContentModal(modal){if(!modal)return;modal.classList.remove('open');modal.setAttribute('aria-hidden','true');setTimeout(()=>{if(!modal.classList.contains('open'))modal.hidden=true},460);}
+function closeContentModal(modal){if(!modal)return;modal.classList.remove('open');modal.setAttribute('aria-hidden','true');setTimeout(()=>{if(!modal.classList.contains('open')){modal.hidden=true;if(modal===routeDetailModal&&pendingSnapshot&&yandexScreen.hidden)applySnapshot(pendingSnapshot)}},460);}
 function renderRouteDetail(){
  const r=route();
  if(!r)return;
@@ -733,9 +753,13 @@ function renderRouteDetail(){
  $('routeDetailKicker').textContent=`Маршрут ${routeNumber(r)}`;
  $('routeDetailTitle').textContent=r.name;
  $('routeDetailSubtitle').textContent=r.blurb;
+ $('routeDetailSubtitle').hidden=!r.blurb;
+ routeDetailModal.querySelector('.route-audio-note').hidden=true;
  $('routeStart').textContent=r.points[0]?.name??'';
  $('routeEnd').textContent=r.points.at(-1)?.name??'';
  $('routeDetailLong').textContent=r.intro===r.blurb?'':r.intro;
+ $('routeDetailLong').hidden=!$('routeDetailLong').textContent.trim();
+ $('routeContextCopy').closest('section').hidden=!r.context;
  $('routeContextCopy').innerHTML=r.context.split(/\n\s*\n/).filter(Boolean).map(text=>`<p>${escapeMarkup(text)}</p>`).join('');
  $('startRouteFromDetail').disabled=!r.points.length;
  renderRouteCast();
@@ -794,8 +818,8 @@ function playQuoteTyping(quote,replay=false){
 
 const infoGalleryState={items:[],activeIndex:0,touchStartX:null};
 function storyGalleryItems(p){
- const source=p.images||[{src:'./assets/gallery-photo-arcade.png',alt:'Иллюстрация прототипа',text:'Материалы для этой точки готовятся.'}];
- return source.map((item,index)=>({src:item.src,alt:item.alt||p.name,title:p.name,text:item.text||item.alt||p.name}));
+ const source=p.images||[];
+ return source.map((item,index)=>({src:item.src,alt:item.alt||p.name,title:p.name,text:item.text||''}));
 }
 function renderInfoGallery(){
  const item=infoGalleryState.items[infoGalleryState.activeIndex];if(!item||!pointStoryScroll)return;
@@ -816,25 +840,25 @@ function renderPointStory(){
  infoGalleryState.items=storyGalleryItems(p);infoGalleryState.activeIndex=0;
  pointStoryScroll.dataset.pointKey=pointKey(r.id,p.id);
  const story=p.story;
- const intro=story?.history||['Материалы об этой точке готовятся. Здесь появится полный рассказ об истории места.'];
- const context=story?.context||['Дополнительный исторический контекст будет добавлен вместе с материалами этой точки.'];
+ const intro=story?.history?.length?story.history:[];
+ const context=story?.context||[];
+ const prose=t=>escapeMarkup(t).replace(/\n/g,'<br>');
  pointStoryScroll.innerHTML=`<article class="story-article info-story-article">
-   <div class="story-rule story-rule-first"><span>История места</span><i></i></div>
-   <section class="story-section"><div class="story-columns">${intro.map((t,index)=>`<p class="story-prose-block">${t}</p>`).join('')}</div></section>
-   ${story?.quote?`<div class="gallery-compare quote-compare" aria-label="Показ цитаты"><button type="button" data-quote-complete hidden>Показать целиком</button></div><blockquote class="story-quote"><span class="story-quote-mark">“</span><p>${story.credit?story.credit+' <br>':''}${story.quote}</p></blockquote>`:''}
-   <div class="story-rule"><span>Галерея</span><i></i></div>
+   ${(story?.lead?.length||intro.length||story?.accent?.length)?`<div class="story-rule story-rule-first"><span>История места</span><i></i></div><section class="story-section"><div class="story-columns">${(story?.lead||[]).map(t=>`<p class="story-prose-block" data-history-lead>${prose(t)}</p>`).join('')}${intro.map(t=>`<p class="story-prose-block">${prose(t)}</p>`).join('')}${(story?.accent||[]).map((t,i,all)=>`<p class="story-prose-block" data-history-accent ${i===all.length-1?'data-history-finale':''}>${prose(t)}</p>`).join('')}</div></section>`:''}
+   ${story?.quote?`<div class="gallery-compare quote-compare" aria-label="Показ цитаты"><button type="button" data-quote-complete hidden>Показать целиком</button></div><blockquote class="story-quote"><span class="story-quote-mark">“</span><p>${prose(story.quote)}</p>${story.credit?`<cite class="published-quote-credit">${prose(story.credit)}</cite>`:''}</blockquote>`:''}
+   ${infoGalleryState.items.length?`<div class="story-rule"><span>Галерея</span><i></i></div>
    <figure class="story-image-band story-image-slider" data-gallery-variant="${infoGalleryVariant}" aria-label="Фотографии точки">
      <div class="gallery-v2-top"><span>Архив</span><span id="infoGalleryV2Counter">1 из ${infoGalleryState.items.length}</span></div>
-     <div class="info-gallery-thumbs" aria-label="Миниатюры фотографий">${infoGalleryState.items.map((item,index)=>`<button type="button" data-info-gallery-index="${index}" class="info-gallery-thumb ${index===0?'active':''}" aria-label="Фото ${index+1}: ${escapeMarkup(item.alt)}"><img src="${item.src}" alt=""></button>`).join('')}</div>
-     <div class="info-gallery-body"><div class="info-gallery-frame" data-photo-count="1 из ${infoGalleryState.items.length}"><button class="info-gallery-main" id="infoGalleryOpen" type="button" aria-label="Открыть фотографию в полном размере"><img id="infoGalleryMainImage" src="${infoGalleryState.items[0].src}" alt="${escapeMarkup(infoGalleryState.items[0].alt)}"></button><button type="button" class="gallery-examine" data-gallery-examine aria-label="Открыть фотографию в полном размере"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></button><button class="story-gallery-prev" data-info-gallery-step="-1" type="button" aria-label="Предыдущая фотография">←</button><button class="story-gallery-next" data-info-gallery-step="1" type="button" aria-label="Следующая фотография">→</button></div>
+     <div class="info-gallery-thumbs" aria-label="Миниатюры фотографий">${infoGalleryState.items.map((item,index)=>`<button type="button" data-info-gallery-index="${index}" class="info-gallery-thumb ${index===0?'active':''}" aria-label="Фото ${index+1}: ${escapeMarkup(item.alt)}"><img src="${escapeMarkup(item.src)}" alt=""></button>`).join('')}</div>
+     <div class="info-gallery-body"><div class="info-gallery-frame" data-photo-count="1 из ${infoGalleryState.items.length}"><button class="info-gallery-main" id="infoGalleryOpen" type="button" aria-label="Открыть фотографию в полном размере"><img id="infoGalleryMainImage" src="${escapeMarkup(infoGalleryState.items[0].src)}" alt="${escapeMarkup(infoGalleryState.items[0].alt)}"></button><button type="button" class="gallery-examine" data-gallery-examine aria-label="Открыть фотографию в полном размере"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></button><button class="story-gallery-prev" data-info-gallery-step="-1" type="button" aria-label="Предыдущая фотография">←</button><button class="story-gallery-next" data-info-gallery-step="1" type="button" aria-label="Следующая фотография">→</button></div>
      <figcaption><div class="gallery-caption-top"><span>Архивные материалы</span><span id="infoGalleryCounter">01 / ${String(infoGalleryState.items.length).padStart(2,'0')}</span></div><p id="infoGalleryCaption">${escapeMarkup(infoGalleryState.items[0].text)}</p></figcaption></div>
-     <div class="gallery-v3-stage"><div class="gallery-v3-grid">${infoGalleryState.items.map((item,index)=>`<figure class="gallery-v3-item"><button type="button" data-gallery-open-index="${index}" aria-label="Рассмотреть: ${escapeMarkup(item.alt)}"><span class="gallery-v3-photo"><img src="${item.src}" alt="${escapeMarkup(item.alt)}" loading="lazy"><span class="gallery-v3-loupe" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></span></span></button><figcaption><span class="gallery-v3-number">${String(index+1).padStart(2,'0')}</span><span>${escapeMarkup(item.text)}</span></figcaption></figure>`).join('')}</div></div>
+     <div class="gallery-v3-stage"><div class="gallery-v3-grid">${infoGalleryState.items.map((item,index)=>`<figure class="gallery-v3-item"><button type="button" data-gallery-open-index="${index}" aria-label="Рассмотреть: ${escapeMarkup(item.alt)}"><span class="gallery-v3-photo"><img src="${escapeMarkup(item.src)}" alt="${escapeMarkup(item.alt)}" loading="lazy"><span class="gallery-v3-loupe" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></span></span></button><figcaption><span class="gallery-v3-number">${String(index+1).padStart(2,'0')}</span><span>${escapeMarkup(item.text)}</span></figcaption></figure>`).join('')}</div></div>
      <div class="gallery-v3-captions">${infoGalleryState.items.map((item,index)=>`<button type="button" data-gallery-open-index="${index}"><span>${String(index+1).padStart(2,'0')}</span>${escapeMarkup(item.text)}<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></button>`).join('')}</div>
-   </figure>
+   </figure>`:''}
    ${context.length?`<div class="story-rule story-rule-second"><span>Контекст</span><i></i></div>
-   <section class="story-section story-context-section"><div class="story-context-copy">${context.map((t,i)=>`<p>${story?.contextDraft&&i===context.length-1?'<small class="editorial-note">Рабочий абзац: текст дорабатывается.</small>':''}${t}</p>`).join('')}</div></section>`:''}
-   ${story?.fact?.length?`<aside class="story-fact"><span>Интересный факт</span>${story.fact.map(t=>`<p>${t}</p>`).join('')}</aside>`:''}
-   <div class="info-gallery-fullscreen" id="infoGalleryFullscreen" role="dialog" aria-modal="true" aria-label="Фотография" hidden><img class="info-gallery-fullscreen-photo" id="infoGalleryFullscreenImage" src="${infoGalleryState.items[0].src}" alt="${escapeMarkup(infoGalleryState.items[0].alt)}"><p class="info-gallery-full-caption" id="infoGalleryFullscreenCaption">${escapeMarkup(infoGalleryState.items[0].text)}</p><button class="info-gallery-close-zone" type="button" id="infoGalleryClose" aria-label="Закрыть фотографию"><span class="info-gallery-close-glyph" aria-hidden="true"></span></button></div>
+   <section class="story-section story-context-section"><div class="story-context-copy">${context.map((t,i)=>`<p${i===story.contextAccentIndex?' data-context-accent':''}>${prose(t)}</p>`).join('')}</div></section>`:''}
+   ${story?.fact?.length?`<aside class="story-fact"><span>Интересный факт</span>${story.fact.map(t=>`<p>${prose(t)}</p>`).join('')}</aside>`:''}
+   ${infoGalleryState.items.length?`<div class="info-gallery-fullscreen" id="infoGalleryFullscreen" role="dialog" aria-modal="true" aria-label="Фотография" hidden><img class="info-gallery-fullscreen-photo" id="infoGalleryFullscreenImage" src="${escapeMarkup(infoGalleryState.items[0].src)}" alt="${escapeMarkup(infoGalleryState.items[0].alt)}"><p class="info-gallery-full-caption" id="infoGalleryFullscreenCaption">${escapeMarkup(infoGalleryState.items[0].text)}</p><button class="info-gallery-close-zone" type="button" id="infoGalleryClose" aria-label="Закрыть фотографию"><span class="info-gallery-close-glyph" aria-hidden="true"></span></button></div>`: ''}
  </article>`;
  const fullscreen=document.getElementById('infoGalleryFullscreen');
  const fullscreenClose=pointStoryScroll.querySelector('#infoGalleryClose');
@@ -1024,7 +1048,7 @@ document.addEventListener('visibilitychange',()=>{
  if(document.hidden)pauseWalk();
  else {
    startGeoWatch();
-   if(!routesScreen.hidden)void refreshRoutes();
+   void refreshRoutes();
  }
 });
 function formatTime(s){if(!isFinite(s))return'00:00';return`${String(Math.floor(s/60)).padStart(2,'0')}:${String(Math.floor(s%60)).padStart(2,'0')}`}
@@ -1054,7 +1078,9 @@ function rememberHomeOrigin(){
 }
 async function restoreHomeOrigin(){
  // A saved walk is not a publication: always check the current public list.
- if(!await refreshRoutes()){show('routes');return;}
+ if(!hasCatalog){const cached=await window.readMuseumSnapshot();if(cached)applySnapshot(cached);}
+ if(!hasCatalog&&!await refreshRoutes(true)){show('routes');return;}
+ void refreshRoutes();
  if(introScreen.hidden)return;
  const r=savedRoute(homeReturnState?.routeId),p=homeReturnPoint(r);
  if(!p){show('routes');return;}
@@ -1066,7 +1092,7 @@ try{homeReturnState=JSON.parse(sessionStorage.getItem(HOME_RETURN_KEY)||'null');
 if(!homeReturnState&&persistedProgress.resumeRoute)homeReturnState={routeId:persistedProgress.resumeRoute};
 safeOn('chooseRoute','click',()=>{guideStep=0;renderGuideStep();openContentModal(walkGuideModal)});
 safeOn('goMapFromIntro','click',()=>show('routes'));
-safeOn('retryRouteList','click',()=>void refreshRoutes());
+safeOn('retryRouteList','click',()=>void refreshRoutes(true));
 safeOn('returnToRoute','click',restoreHomeOrigin);
 safeOn('openRouteMap','click',startSelectedRoute);
 safeOn('routeStartInline','click',startSelectedRoute);
@@ -1239,26 +1265,18 @@ closeSheet();
 if(walkLocation.resumeId){
  selectedRoute=walkLocation.resumeId;
  void refreshRoutes().then(()=>show(route()?.id===walkLocation.resumeId?'yandex':'routes'));
-}else if(homeReturnState)void refreshRoutes();
+}else void refreshRoutes();
+window.addEventListener('online',()=>void refreshRoutes(true));
+window.setInterval(()=>{if(!document.hidden)void refreshRoutes();},300000);
+try{navigator.storage?.persist?.().catch(()=>{});}catch{}
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   window.addEventListener('load', async () => {
-    const hadController = Boolean(navigator.serviceWorker.controller);
-    let reloadingForUpdate = false;
-
     try {
       const registration = await navigator.serviceWorker.register('./sw.js', {
         updateViaCache: 'none'
       });
-
-      if (hadController) {
-        navigator.serviceWorker.addEventListener('controllerchange', () => {
-          if (reloadingForUpdate) return;
-          reloadingForUpdate = true;
-          window.location.reload();
-        });
-      }
-
+      // New app builds activate at the next safe restart, not during a walk.
       let lastUpdateCheck = 0;
       const checkForUpdate = () => {
         const now = Date.now();
@@ -1737,8 +1755,7 @@ function updateReadingPosition(){
  const root=pointStoryScroll.getBoundingClientRect(),anchor=root.top+root.height*.42;
  const heading=pointStoryScroll.querySelector('.story-rule-first>span');
  const paragraphs=[...pointStoryScroll.querySelectorAll('.story-columns p')];
- const target=paragraphs.find(p=>/^В 1917 году/.test(p.textContent.replace(/\s+/g,' ').trim()))||paragraphs[paragraphs.length-1];
- paragraphs.forEach(p=>p.toggleAttribute('data-history-finale',p===target));
+ const target=paragraphs.find(p=>p.hasAttribute('data-history-finale'));
  const targetRect=target?.getBoundingClientRect();
  const headingRect=heading?.getBoundingClientRect();
  const targetActive=!!targetRect&&targetRect.top<root.bottom-24&&targetRect.bottom>root.top+12;
@@ -1755,15 +1772,18 @@ const blueRouteCast=[{"id": "diaghilev", "name": "Сергей Павлович 
 
 function renderRouteCast(){
  const list=$('routeCastList');if(!list)return;
- if(route()?.legacyId!==2){list.innerHTML='<p class="cast-pending">Состав действующих лиц готовится.</p>';return;}
- list.innerHTML=blueRouteCast.map((person,index)=>`<details class="cast-person"><summary><span class="cast-avatar"><img src="./assets/cast-avatar-${person.id}.png" alt=""></span><span class="cast-name">${person.name}</span><span class="cast-chevron" aria-hidden="true">›</span></summary><div class="cast-person-body"><h4>${person.short}</h4><p class="cast-person-meta">${person.meta}</p><p>${person.text}</p>${person.extra?`<p>${person.extra}</p>`:''}<figure class="cast-archive-photo"><button type="button" data-cast-photo="${index}" aria-label="Открыть фотографию: ${person.short}"><img src="./assets/cast-photo-${person.id}.jpg" alt="${person.short}" loading="lazy"><span>Рассмотреть <svg class="magnify-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></span></button><figcaption>${person.short}</figcaption></figure></div></details>`).join('');
+ const people=route()?.cast||[];
+ list.closest('section').hidden=!people.length;
+ if(!people.length){list.innerHTML='';return;}
+ list.innerHTML=people.map((person,index)=>`<details class="cast-person"><summary><span class="cast-avatar">${person.avatar?`<img src="${escapeMarkup(person.avatar)}" alt="">`:''}</span><span class="cast-name">${escapeMarkup(person.name)}</span><span class="cast-chevron" aria-hidden="true">›</span></summary><div class="cast-person-body"><h4>${escapeMarkup(person.shortName||person.name)}</h4>${person.lifeDates||person.ageAtEvents?`<p class="cast-person-meta">${escapeMarkup([person.lifeDates,person.ageAtEvents].filter(Boolean).join(' · '))}</p>`:''}${person.text.split(/\n\s*\n/).filter(Boolean).map(t=>`<p>${escapeMarkup(t).replace(/\n/g,'<br>')}</p>`).join('')}${person.voiceActor?`<p class="cast-performer"><span>Озвучивает</span>${escapeMarkup(person.voiceActor)}</p>`:''}${person.photo?`<figure class="cast-archive-photo"><button type="button" data-cast-photo="${index}" aria-label="Открыть фотографию: ${escapeMarkup(person.name)}"><img src="${escapeMarkup(person.photo)}" alt="${escapeMarkup(person.name)}" loading="lazy"><span>Рассмотреть <svg class="magnify-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg></span></button><figcaption>${escapeMarkup(person.caption||person.shortName||person.name)}</figcaption></figure>`:''}</div></details>`).join('');
 }
 const castPhotoDialog=$('castPhotoDialog');let castPhotoTrigger=null;
 routeDetailModal.addEventListener('click',event=>{
  const button=event.target.closest('[data-cast-photo]');if(!button)return;
- const person=blueRouteCast[Number(button.dataset.castPhoto)];castPhotoTrigger=button;
- const image=castPhotoDialog.querySelector('img');image.src=`./assets/cast-photo-${person.id}.jpg`;image.alt=person.short;
- castPhotoDialog.querySelector('p').textContent=person.short;castPhotoDialog.showModal();
+ const person=route()?.cast?.[Number(button.dataset.castPhoto)];if(!person?.photo)return;
+ castPhotoTrigger=button;
+ const image=castPhotoDialog.querySelector('img');image.src=person.photo;image.alt=person.name;
+ castPhotoDialog.querySelector('p').textContent=person.caption||person.shortName||person.name;castPhotoDialog.showModal();
 });
 castPhotoDialog.querySelector('button').addEventListener('click',()=>castPhotoDialog.close());
 castPhotoDialog.addEventListener('click',event=>{if(event.target===castPhotoDialog)castPhotoDialog.close()});
@@ -1920,18 +1940,5 @@ window.visualViewport?.addEventListener('resize',()=>{fitCurtainLogo();fitIntroC
 window.addEventListener('load',fitIntroComposition);
 $('introScreen').querySelector('.intro-bg').addEventListener('load',()=>requestAnimationFrame(fitIntroComposition));
 
-const vtbLogoPreview=$('vtbLogoPreview');
-if(vtbLogoPreview){
- let signed=false;
- try{signed=localStorage.getItem('theatre-vtb-signed')==='1'}catch{}
- const update=()=>{
-  introScreen.dataset.vtbSigned=String(signed);
-  vtbLogoPreview.setAttribute('aria-pressed',String(signed));
-  vtbLogoPreview.textContent=signed?'ВТБ: с подписью':'ВТБ: без подписи';
- };
- vtbLogoPreview.addEventListener('click',()=>{
-  signed=!signed;update();
-  try{localStorage.setItem('theatre-vtb-signed',signed?'1':'0')}catch{}
- });
- update();
-}
+// Утверждённый логотип — без подписи, независимо от старых настроек.
+introScreen.dataset.vtbSigned='false';

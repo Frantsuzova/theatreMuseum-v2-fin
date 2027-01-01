@@ -1,30 +1,29 @@
 <!doctype html>
 <html lang="ru">
 <head>
-  <meta name="app-build" content="watercolor-v98" />
+  <meta name="app-build" content="watercolor-v103" />
   <meta name="yandex-maps-api-key" content="" />
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#962e2a" />
   <title>Город музыки и театров</title>
   <link rel="manifest" href="./manifest.webmanifest?v=watercolor-83" />
-  <link rel="stylesheet" href="./styles.css?v=watercolor-99" />
+  <link rel="stylesheet" href="./styles.css?v=watercolor-103" />
   <link rel="stylesheet" href="./routes.css?v=watercolor-92" />
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none"><defs><filter id="museumLogoTint" color-interpolation-filters="sRGB"><feFlood flood-color="#352c29"/><feComposite in2="SourceAlpha" operator="in"/></filter></defs></svg>
   <main class="app" id="app">
-    <section class="screen intro-screen" id="introScreen">
+    <section class="screen intro-screen" id="introScreen" data-vtb-signed="false">
       <img class="intro-bg" src="./assets/intro-palace-soft.png" alt="" />
       <div class="intro-bg-fog"></div>
       <div class="film-overlay"></div>
       <div class="curtain"></div>
       <div class="intro-topbar">
         <span class="museum-logo-halo"><img class="logo museum-logo" src="./assets/brand-museum.png" alt="Музей театрального и музыкального искусства" /></span>
-        <div class="intro-sponsor" aria-label="ВТБ"><svg class="vtb-standard" viewBox="8 23 731 264" aria-hidden="true"><image href="./assets/brand-vtb.png" width="762" height="314" /></svg><svg class="vtb-signed" viewBox="103 120 769 515" aria-hidden="true"><image href="./assets/vtb-general-sponsor.png" width="1000" height="746" /></svg></div>
+        <div class="intro-sponsor" aria-label="ВТБ"><svg class="vtb-standard" viewBox="8 23 731 264" aria-hidden="true"><image href="./assets/brand-vtb.png" width="762" height="314" /></svg></div>
         <button class="prologue-burger intro-burger" id="openIntroMenu" type="button" aria-label="Открыть меню"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h14"/></svg></button>
       </div>
-      <button id="vtbLogoPreview" class="vtb-logo-preview" type="button" aria-label="ВТБ: логотип с подписью" aria-pressed="false">ВТБ: без подписи</button>
       <div class="geometry" aria-hidden="true">
         <div class="axis"></div>
         <div class="tri-line tri-left"></div>
@@ -143,7 +142,7 @@
               <div class="point-now" id="mapPointNow" hidden></div>
             </div>
           </div>
-          <p class="point-summary"><span id="mapPointText">Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.</span> <button class="inline-read-more" id="pointReadMore" type="button">Читать далее&nbsp;→</button></p>
+          <p class="point-summary"><span id="mapPointText"></span> <button class="inline-read-more" id="pointReadMore" type="button">Читать далее&nbsp;→</button></p>
           <div class="audio-heading"><span>Аудиоспектакль</span><strong id="audioActLabel">Акт 1</strong></div>
           <div class="audio-player">
             <button class="audio-play" id="audioPlay" type="button" aria-label="Воспроизвести"></button>
@@ -151,7 +150,7 @@
               <div class="audio-times"><span id="audioCurrent">00:00</span><span id="audioDuration">00:00</span></div>
               <input id="audioSeek" class="audio-seek" type="range" min="0" max="100" value="0" step="1" aria-label="Позиция аудио" />
             </div>
-            <audio id="routeAudio" preload="metadata" src="./assets/1.mp3"></audio>
+            <audio id="routeAudio" preload="metadata"></audio>
           </div>
           <div class="point-nav">
             <button class="sheet-nav" id="mapBack" type="button">← <span>Пред. точка</span></button>
@@ -442,7 +441,7 @@
           <section class="route-cast-section"><div class="story-rule"><span>Действующие лица</span><i></i></div>
             <div class="route-cast-list" id="routeCastList"></div>
           </section>
-          <div class="route-detail-long" id="routeDetailLong"></div><section class="route-audio-note"><div class="story-rule"><span>Аудиоспектакль</span><i></i></div><p>Эпизоды распределены по точкам прогулки. Здесь можно прослушать весь спектакль целиком.</p><div class="route-full-player"><button class="route-full-play" id="fullRoutePlay" type="button" aria-label="Воспроизвести"><span aria-hidden="true">▶</span></button><div class="route-full-track"><span>Аудиоспектакль целиком</span><input id="fullRouteSeek" type="range" min="0" max="100" value="0" aria-label="Позиция аудио"><small><span id="fullRouteCurrent">00:00</span><span id="fullRouteDuration">00:00</span></small></div><audio id="fullRouteAudio" src="./assets/1.mp3" preload="metadata"></audio></div></section>
+          <div class="route-detail-long" id="routeDetailLong"></div><section class="route-audio-note"><div class="story-rule"><span>Аудиоспектакль</span><i></i></div><p>Эпизоды распределены по точкам прогулки. Здесь можно прослушать весь спектакль целиком.</p><div class="route-full-player"><button class="route-full-play" id="fullRoutePlay" type="button" aria-label="Воспроизвести"><span aria-hidden="true">▶</span></button><div class="route-full-track"><span>Аудиоспектакль целиком</span><input id="fullRouteSeek" type="range" min="0" max="100" value="0" aria-label="Позиция аудио"><small><span id="fullRouteCurrent">00:00</span><span id="fullRouteDuration">00:00</span></small></div><audio id="fullRouteAudio" preload="metadata"></audio></div></section>
         </div>
         <footer class="content-modal-actions route-detail-actions"><button class="btn primary" id="startRouteFromDetail" type="button">Начать прогулку</button></footer>
       </div>
@@ -450,9 +449,9 @@
 <dialog class="cast-photo-dialog" id="castPhotoDialog" aria-label="Архивная фотография"><button class="cast-photo-close" type="button" aria-label="Закрыть фотографию">×</button><img alt=""><p></p></dialog>
   <script src="./admin/config.js?v=watercolor-87"></script>
   <script src="./walk.progress.js?v=watercolor-99"></script>
-  <script src="./routes.api.js?v=watercolor-99"></script>
+  <script src="./routes.api.js?v=watercolor-104"></script>
   <script src="./walk.demo.js?v=watercolor-99"></script>
   <script src="./map.yandex.js?v=watercolor-99"></script>
-  <script src="./app.watercolor.js?v=watercolor-100"></script>
+  <script src="./app.watercolor.js?v=watercolor-104"></script>
 </body>
 </html>
