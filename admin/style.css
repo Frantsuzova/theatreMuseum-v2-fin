@@ -61,3 +61,17 @@
 .walk-legend .walk-object-link{display:inline-block;width:22px;border-top:2px dashed #777}
 .walk-legend [data-walk-object-toggle]{margin-left:auto}
 @media(max-width:640px){.walk-legend [data-walk-object-toggle]{margin-left:0}}
+
+/* CMS v25 — жизненный цикл маршрутов */
+.route-filters{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 16px}
+.route-filters .btn{display:flex;align-items:center;gap:8px}
+.route-filters .btn span{font-size:11px;opacity:.8}
+.route-filters .btn.active{background:#f4e8df;color:#962e2a;border-color:#ad7264}
+.route-lifecycle-card{align-items:flex-start}
+.route-card-copy{flex:1;min-width:0;overflow-wrap:anywhere}
+.route-card-copy h3 .pill{vertical-align:middle}
+.route-card-date{line-height:1.55;margin-top:5px}
+.route-pill-published{background:#e8f1e8;color:#296149}
+.route-pill-hidden{background:#eee9e2;color:#71645b}
+.route-lifecycle-card>.actions{justify-content:flex-end;flex-shrink:0;max-width:45%;padding-top:2px}
+@media(max-width:720px){.route-lifecycle-card>.actions{max-width:100%;justify-content:flex-start}.route-card-copy h3 .pill{margin:5px 0 0}.route-filters{gap:6px}}
