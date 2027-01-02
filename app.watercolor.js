@@ -127,7 +127,7 @@ function withPublishedPoints(routeData,points){
    return {
      ...published,
      // Контент опубликованной версии — источник истины; старые тексты не подмешиваем.
-     audio:legacy?.audio||'',
+     audio:published.audio||'',
    };
  });
  const updated={...routeData,points:enriched};
@@ -209,17 +209,24 @@ function applySnapshot(snapshot){
  // Keep the exact edition of an ongoing walk or an open detailed card.
  // An authoritative unpublication is the exception: it must disappear online.
  if(hasCatalog&&(!yandexScreen.hidden||routeDetailModal.classList.contains('open'))&&stillPublished){
+   // Renew signed links for unchanged audio keys without changing active playback.
+   for(const r of routes){
+     const latest=snapshot.items.find(item=>item.id===r.id);
+     if(!latest)continue;
+     refreshAudioLink(r,latest);
+     for(const p of r.points){const next=latest.points?.find(q=>q.id===p.id);if(next)refreshAudioLink(p,next);}
+   }
    pendingSnapshot=snapshot;return;
  }
  pendingSnapshot=null;
- const unchanged=hasCatalog&&appliedSnapshot?.identity===snapshot.identity&&appliedSnapshot?.missingSignatures===snapshot.missingSignatures;
+ const unchanged=hasCatalog&&appliedSnapshot?.format===snapshot.format&&appliedSnapshot?.identity===snapshot.identity&&appliedSnapshot?.missingSignatures===snapshot.missingSignatures;
  if(unchanged){
    // Refresh ephemeral media links without replacing the UI or resetting progress.
    for(const r of routes){
      const latest=snapshot.items.find(item=>item.id===r.id);
      if(!latest)continue;
-     r.cast=latest.cast;
-     for(const p of r.points){const next=latest.points?.find(q=>q.id===p.id);if(next)p.images=next.images;}
+     r.cast=latest.cast;refreshAudioLink(r,latest);
+     for(const p of r.points){const next=latest.points?.find(q=>q.id===p.id);if(next){p.images=next.images;refreshAudioLink(p,next);}}
    }
    appliedSnapshot=snapshot;return;
  }
@@ -227,7 +234,7 @@ function applySnapshot(snapshot){
  const oldScroll=routesScreen.querySelector('.route-select-main');
  const scrollTop=oldScroll?.scrollTop||0;
  if(routeDetailModal.classList.contains('open')&&!stillPublished)closeContentModal(routeDetailModal);
- if(!stillPublished)routeChoiceExpanded=false;
+ if(!stillPublished){routeChoiceExpanded=false;audio.pause();$('fullRouteAudio')?.pause();}
  routes=snapshot.items.map(presentRoute);
  selectedRoute=savedRoute(selectedRoute)?.id??routes[0]?.id??'';
  hasCatalog=true;appliedSnapshot=snapshot;
@@ -266,6 +273,7 @@ function show(name,source='intro'){
  if(name==='yandex'&&!point())name='routes';
  document.body.classList.toggle('walk-wide',name==='yandex');
  if(name==='intro')requestAnimationFrame(fitCurtainLogo);
+ if(name!=='yandex')audio.pause();
  if(name==='routes'){routeListOrigin=source;routeChoiceExpanded=false;}
  if(name!=='prologue') closePrologueMenu();
  introScreen.hidden=name!=='intro'; if(prologueScreen)prologueScreen.hidden=name!=='prologue'; routesScreen.hidden=name!=='routes'; yandexScreen.hidden=name!=='yandex';
@@ -320,28 +328,22 @@ function updateRouteUI(){
  if(activeChoice&&routeSelectDetail.previousElementSibling!==activeChoice)activeChoice.after(routeSelectDetail);
  routeSelectDetail.hidden=!routeChoiceExpanded||!activeChoice;
  if(routeDetailModal && !routeDetailModal.hidden)renderRouteDetail();
- if(!p)return;
+ if(!p){setAudioSource(audio,{},'pointAudioStatus');pointSheet.querySelector('.audio-heading').hidden=true;pointSheet.querySelector('.audio-player').hidden=true;audioStatus('pointAudioStatus');return;}
 
  pointSheet.dataset.endpoint=p===r.points[0]?'start':p===r.points.at(-1)?'finish':'';
  pointCounter.textContent=`Точка ${String(r.points.indexOf(p)+1).padStart(2,'0')} из ${String(r.points.length).padStart(2,'0')}`; mapPointTitle.textContent=p.name; if(p.name==='Гостиница «Европа» / Большой зал Филармонии')mapPointTitle.innerHTML='Гостиница «Европа»<br>Большой зал Филармонии'; const now=$('mapPointNow');if(now){now.textContent=p.currentName?`Сегодня: ${p.currentName}`:'';now.hidden=!p.currentName;} const contextRoute=$('contextRoute'),contextAddress=$('contextAddress');if(contextRoute){$('mapContext')?.style.setProperty('--active-route-color',r.color);contextRoute.textContent=routeNumber(r);contextRoute.style.color=r.color;}if(contextAddress)contextAddress.textContent=String(p.address||'').replace(/,\s*Санкт-Петербург\s*$/i,''); mapPointTitle.removeAttribute('data-title-size'); if(mapPointAddress)mapPointAddress.textContent=p.address; mapPointText.textContent=p.summary||'';mapPointText.hidden=!p.summary;
  const hasStory=!!(p.images?.length||p.story?.quote||['lead','history','accent','context','fact'].some(k=>p.story?.[k]?.length));
  $('pointReadMore').hidden=!hasStory;$('openPointStory').hidden=!hasStory;mapPointText.closest('.point-summary').hidden=!p.summary&&!hasStory;
  if(peekRouteText)peekRouteText.textContent=`#${routeNumber(r)}`; peekPointNum.textContent=String(r.points.indexOf(p)+1).padStart(2,'0'); peekPointPin.className=`peek-pin route-${r.colorClass}`;
- const audioActLabel=$('audioActLabel');if(audioActLabel)audioActLabel.textContent=`Акт ${r.points.indexOf(p)+1}`;
+ renderAudioActHeading(r,p);
  if(audio){
-   const nextSrc=p.audio||'';
-   if(nextSrc&&audio.getAttribute('src')!==nextSrc){
-     audio.src=nextSrc;
-     resetAudio();
-   }else if(!nextSrc&&audio.hasAttribute('src')){
-     audio.removeAttribute('src');
-     audio.load();
-     resetAudio();
-     audioDuration.textContent='00:00';
-   }
-   audioPlay.disabled=!nextSrc;
-   audioSeek.disabled=!nextSrc;
-   pointSheet.querySelector('.audio-heading').hidden=!nextSrc;pointSheet.querySelector('.audio-player').hidden=!nextSrc;
+   audio.preload=yandexScreen.hidden?'none':'metadata';
+   const changed=setAudioSource(audio,p,'pointAudioStatus');
+   if(changed){resetAudio();audioDuration.textContent='00:00';}
+   const enabled=!!p.audio;
+   audioPlay.disabled=!enabled;
+   audioSeek.disabled=!enabled;
+   pointSheet.querySelector('.audio-heading').hidden=!enabled;pointSheet.querySelector('.audio-player').hidden=!enabled;
  }
  renderDrawerList(); updateMapMarkers();
  if(pointStoryOverlay?.classList.contains('open') && pointStoryScroll.dataset.pointKey!==pointKey(r.id,p.id)) renderPointStory();
@@ -745,7 +747,7 @@ function openPointOverlay(overlay){
 
 const walkGuideModal=$('walkGuideModal'),routeDetailModal=$('routeDetailModal');
 function openContentModal(modal){if(!modal)return;modal.hidden=false;modal.removeAttribute('hidden');modal.setAttribute('aria-hidden','false');if(modal.id==='walkGuideModal')modal.querySelector('.walk-guide-scroll').scrollTop=0;requestAnimationFrame(()=>modal.classList.add('open'));}
-function closeContentModal(modal){if(!modal)return;modal.classList.remove('open');modal.setAttribute('aria-hidden','true');setTimeout(()=>{if(!modal.classList.contains('open')){modal.hidden=true;if(modal===routeDetailModal&&pendingSnapshot&&yandexScreen.hidden)applySnapshot(pendingSnapshot)}},460);}
+function closeContentModal(modal){if(!modal)return;if(modal===routeDetailModal)$('fullRouteAudio')?.pause();modal.classList.remove('open');modal.setAttribute('aria-hidden','true');setTimeout(()=>{if(!modal.classList.contains('open')){modal.hidden=true;if(modal===routeDetailModal&&pendingSnapshot&&yandexScreen.hidden)applySnapshot(pendingSnapshot)}},460);}
 function renderRouteDetail(){
  const r=route();
  if(!r)return;
@@ -754,7 +756,16 @@ function renderRouteDetail(){
  $('routeDetailTitle').textContent=r.name;
  $('routeDetailSubtitle').textContent=r.blurb;
  $('routeDetailSubtitle').hidden=!r.blurb;
- routeDetailModal.querySelector('.route-audio-note').hidden=true;
+ routeDetailModal.querySelector('.route-audio-note').hidden=!r.audio;
+ $('fullRouteExplanation').textContent=r.points.some(p=>p.audioKey)?
+   'Эпизоды распределены по точкам прогулки. Здесь можно прослушать весь спектакль целиком.':
+   'Здесь можно прослушать весь спектакль целиком.';
+ $('fullRouteTitle').textContent=r.audioTitle||'Аудиоспектакль целиком';
+ $('fullRouteAudio').preload='metadata';
+ if(setAudioSource($('fullRouteAudio'),r,'fullAudioStatus')){
+   $('fullRouteCurrent').textContent=$('fullRouteDuration').textContent='00:00';
+   $('fullRouteSeek').value='0';$('fullRouteSeek').style.setProperty('--played','0%');
+ }
  $('routeStart').textContent=r.points[0]?.name??'';
  $('routeEnd').textContent=r.points.at(-1)?.name??'';
  $('routeDetailLong').textContent=r.intro===r.blurb?'':r.intro;
@@ -1052,8 +1063,42 @@ document.addEventListener('visibilitychange',()=>{
  }
 });
 function formatTime(s){if(!isFinite(s))return'00:00';return`${String(Math.floor(s/60)).padStart(2,'0')}:${String(Math.floor(s%60)).padStart(2,'0')}`}
-function resetAudio(){audio.pause();audio.currentTime=0;audioPlay.classList.remove('playing');audioSeek.value=0;audioCurrent.textContent='00:00'}
-function toggleAudio(){audio.paused?audio.play():audio.pause()}
+function resetAudio(){audio.pause();try{audio.currentTime=0;}catch{}audioPlay.classList.remove('playing');audioSeek.value=0;audioCurrent.textContent='00:00'}
+function refreshAudioLink(owner,next){
+ if(owner.audioKey&&owner.audioKey===next.audioKey&&next.audio)owner.audio=next.audio;
+}
+function renderAudioActHeading(r,p){
+ const number=$('audioActLabel'),title=$('audioActTitle');
+ if(number)number.textContent=`Акт ${r.points.indexOf(p)+1}`;
+ if(title){title.textContent=p.audioTitle||'';title.hidden=!p.audioTitle;}
+}
+function audioStatus(id,message=''){const el=$(id);if(el){el.textContent=message;el.hidden=!message;}}
+function setAudioSource(player,owner,status){
+ const key=owner.audioKey||'',src=owner.audio||'';
+ if(player.dataset.audioKey===key&&player.hasAttribute('src')===!!src)return false;
+ player.pause();player.dataset.audioKey=key;delete player.dataset.requested;audioStatus(status);
+ if(src)player.src=src;else player.removeAttribute('src');
+ player.load();return true;
+}
+async function playPublishedAudio(player,owner,status){
+ if(!owner?.audio)return;
+ const key=owner.audioKey;
+ if(player.paused){
+   audioStatus(status);
+   player.dataset.requested='yes';
+   // Switch to a renewed signature only before playback; reset after an actual load error.
+   if(player.error || player.getAttribute('src')!==owner.audio && !player.currentTime){
+     player.src=owner.audio;player.load();
+   }
+   try{await player.play();}
+   catch(e){if(player.dataset.audioKey===key&&e.name!=='AbortError')
+     audioStatus(status,navigator.onLine?'Не удалось воспроизвести аудио. Попробуйте ещё раз.':'Аудио ещё не сохранено на устройстве. Подключитесь к интернету.');}
+ }else player.pause();
+}
+function reportAudioError(player,status){
+ if(player.dataset.requested==='yes'&&player.hasAttribute('src'))audioStatus(status,navigator.onLine?'Не удалось воспроизвести аудио. Попробуйте ещё раз.':'Аудио ещё не сохранено на устройстве. Подключитесь к интернету.');
+}
+function toggleAudio(){$('fullRouteAudio')?.pause();void playPublishedAudio(audio,point(),'pointAudioStatus');}
 function safeOn(id,ev,fn){const el=$(id);if(el)el.addEventListener(ev,fn)}
 function startSelectedRoute(){if(!point())return;$('fullRouteAudio')?.pause();closeContentModal(routeDetailModal);show('yandex','routes');}
 function homeReturnPoint(r){
@@ -1109,7 +1154,7 @@ safeOn('drawerGoRouteSelect','click',()=>{closeDrawer();show('routes','yandex');
 safeOn('openWalkGuide','click',()=>openContentModal(walkGuideModal));
 safeOn('closeWalkGuide','click',()=>closeContentModal(walkGuideModal));
 safeOn('guideRouteSelect','click',()=>{closeContentModal(walkGuideModal);show('routes','intro');});
-function openRouteDetailFrom(origin){if(!route())return;routeDetailOrigin=origin;$('startRouteFromDetail').textContent=origin==='drawer'?'Продолжить прогулку':'Начать прогулку';renderRouteDetail();openContentModal(routeDetailModal)}
+function openRouteDetailFrom(origin){if(pendingSnapshot&&yandexScreen.hidden&&!routeDetailModal.classList.contains('open'))applySnapshot(pendingSnapshot);if(!route())return;routeDetailOrigin=origin;$('startRouteFromDetail').textContent=origin==='drawer'?'Продолжить прогулку':'Начать прогулку';renderRouteDetail();openContentModal(routeDetailModal)}
 safeOn('openRouteDetail','click',()=>openRouteDetailFrom('routes'));
 let guideStep=0,guideCatSeen=false;
 function renderGuideStep(){
@@ -1176,10 +1221,11 @@ if(walkGuideModal)walkGuideModal.addEventListener('click',e=>{
 if(routeDetailModal)routeDetailModal.addEventListener('click',e=>{if(e.target===routeDetailModal){$('fullRouteAudio')?.pause();closeContentModal(routeDetailModal)}});
 const fullRouteAudio=$('fullRouteAudio'),fullRoutePlay=$('fullRoutePlay'),fullRouteSeek=$('fullRouteSeek');
 if(fullRouteAudio&&fullRoutePlay&&fullRouteSeek){
- const syncFullRouteAudio=()=>{fullRoutePlay.querySelector('span').textContent=fullRouteAudio.paused?'▶':'Ⅱ';fullRoutePlay.setAttribute('aria-label',fullRouteAudio.paused?'Воспроизвести':'Пауза');$('fullRouteCurrent').textContent=formatTime(fullRouteAudio.currentTime);$('fullRouteDuration').textContent=formatTime(fullRouteAudio.duration);if(fullRouteAudio.duration){fullRouteSeek.value=String(fullRouteAudio.currentTime/fullRouteAudio.duration*100);fullRouteSeek.style.setProperty('--played',`${fullRouteSeek.value}%`)}};
- fullRoutePlay.addEventListener('click',()=>{if(fullRouteAudio.paused){audio.pause();fullRouteAudio.play().catch(()=>{});}else fullRouteAudio.pause();});
- ['loadedmetadata','timeupdate','play','pause','ended'].forEach(event=>fullRouteAudio.addEventListener(event,syncFullRouteAudio));
- fullRouteSeek.addEventListener('input',()=>{fullRouteSeek.style.setProperty('--played',`${fullRouteSeek.value}%`);if(fullRouteAudio.duration)fullRouteAudio.currentTime=Number(fullRouteSeek.value)/100*fullRouteAudio.duration});
+ const syncFullRouteAudio=()=>{fullRoutePlay.classList.toggle('playing',!fullRouteAudio.paused);fullRoutePlay.setAttribute('aria-label',fullRouteAudio.paused?'Воспроизвести':'Пауза');$('fullRouteCurrent').textContent=formatTime(fullRouteAudio.currentTime);$('fullRouteDuration').textContent=formatTime(fullRouteAudio.duration);if(Number.isFinite(fullRouteAudio.duration)&&fullRouteAudio.duration>0){fullRouteSeek.value=String(fullRouteAudio.currentTime/fullRouteAudio.duration*100);fullRouteSeek.style.setProperty('--played',`${fullRouteSeek.value}%`)}};
+ fullRouteAudio.addEventListener('error',()=>reportAudioError(fullRouteAudio,'fullAudioStatus'));
+ fullRoutePlay.addEventListener('click',()=>{audio.pause();void playPublishedAudio(fullRouteAudio,route(),'fullAudioStatus');});
+ ['loadedmetadata','timeupdate','play','pause','ended','emptied'].forEach(event=>fullRouteAudio.addEventListener(event,syncFullRouteAudio));
+ fullRouteSeek.addEventListener('input',()=>{fullRouteSeek.style.setProperty('--played',`${fullRouteSeek.value}%`);if(Number.isFinite(fullRouteAudio.duration)&&fullRouteAudio.duration>0)fullRouteAudio.currentTime=Number(fullRouteSeek.value)/100*fullRouteAudio.duration});
 }
 if(pointStoryScroll){
  pointStoryScroll.addEventListener('click',e=>{
@@ -1260,13 +1306,21 @@ routeChoiceList.addEventListener('click',event=>{
  el.scrollIntoView({block:'nearest',behavior:'smooth'});
 });
 document.querySelectorAll('.museum-event').forEach(event=>event.addEventListener('click',e=>e.preventDefault()));
-audio.addEventListener('play',()=>audioPlay.classList.add('playing'));audio.addEventListener('pause',()=>audioPlay.classList.remove('playing'));audio.addEventListener('loadedmetadata',()=>audioDuration.textContent=formatTime(audio.duration));audio.addEventListener('timeupdate',()=>{audioCurrent.textContent=formatTime(audio.currentTime);if(audio.duration)audioSeek.value=String(audio.currentTime/audio.duration*100)});audioSeek.addEventListener('input',()=>{if(audio.duration)audio.currentTime=Number(audioSeek.value)/100*audio.duration});audioPlay.addEventListener('click',toggleAudio);
+audio.addEventListener('error',()=>reportAudioError(audio,'pointAudioStatus'));const syncPointPlayback=()=>{audioPlay.classList.toggle('playing',!audio.paused);audioPlay.setAttribute('aria-label',audio.paused?'Воспроизвести':'Пауза');};
+['play','pause','ended','emptied'].forEach(event=>audio.addEventListener(event,syncPointPlayback));audio.addEventListener('loadedmetadata',()=>audioDuration.textContent=formatTime(audio.duration));audio.addEventListener('timeupdate',()=>{audioCurrent.textContent=formatTime(audio.currentTime);if(audio.duration)audioSeek.value=String(audio.currentTime/audio.duration*100)});audioSeek.addEventListener('input',()=>{if(audio.duration)audio.currentTime=Number(audioSeek.value)/100*audio.duration});audioPlay.addEventListener('click',toggleAudio);
 closeSheet();
 if(walkLocation.resumeId){
  selectedRoute=walkLocation.resumeId;
  void refreshRoutes().then(()=>show(route()?.id===walkLocation.resumeId?'yandex':'routes'));
 }else void refreshRoutes();
 window.addEventListener('online',()=>void refreshRoutes(true));
+// Only the fact of a successful CMS publication is shared, never draft data or tokens.
+const publicationSignalKey='gm-public-publication-change:'+(window.MUSEUM_CMS_CONFIG?.apiBaseUrl||'').trim().replace(/\/+$/,'');
+window.addEventListener('storage',event=>{
+ if(event.key!==publicationSignalKey||!event.newValue)return;
+ if(routeListRequest)void routeListRequest.finally(()=>refreshRoutes(true));
+ else void refreshRoutes(true);
+});
 window.setInterval(()=>{if(!document.hidden)void refreshRoutes();},300000);
 try{navigator.storage?.persist?.().catch(()=>{});}catch{}
 
