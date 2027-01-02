@@ -87,3 +87,6 @@
 .legacy-intro{margin:16px 0;border:1px solid #e4d9cd;border-radius:8px;padding:12px}
 .legacy-intro summary{cursor:pointer;color:#796a5e;font-weight:600}
 @media(max-width:720px){.editor-footer>.actions{justify-content:flex-start;flex-basis:auto}.editor-footer>p{flex-basis:auto}.editor-footer .btn{white-space:normal}}
+
+.btn.published-confirmed:disabled{background:#e8f1e8;color:#296149;border-color:#c8dec9;opacity:1;cursor:default}
+[data-publication-date]:empty{display:none}
