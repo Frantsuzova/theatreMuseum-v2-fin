@@ -243,8 +243,8 @@ function applySnapshot(snapshot){
  if(oldScroll)oldScroll.scrollTop=scrollTop;
 }
 function refreshRoutes(force=false){
- if(routeListRequest)return routeListRequest;
  if(pendingSnapshot&&yandexScreen.hidden&&!routeDetailModal.classList.contains('open'))applySnapshot(pendingSnapshot);
+ if(routeListRequest)return routeListRequest;
  if(!force&&hasCatalog&&Date.now()-lastRouteCheck<120000)return Promise.resolve(true);
  routeListRequest=(async()=>{
    if(!hasCatalog){
@@ -278,6 +278,7 @@ function show(name,source='intro'){
  if(name!=='prologue') closePrologueMenu();
  introScreen.hidden=name!=='intro'; if(prologueScreen)prologueScreen.hidden=name!=='prologue'; routesScreen.hidden=name!=='routes'; yandexScreen.hidden=name!=='yandex';
  if(name==='prologue')requestAnimationFrame(fitPrologueLayout);
+ if(name!=='yandex'&&pendingSnapshot&&!routeDetailModal.classList.contains('open'))applySnapshot(pendingSnapshot);
  if(name==='routes'){
    if(hasCatalog)updateRouteUI();
    void refreshRoutes();
@@ -1059,7 +1060,7 @@ document.addEventListener('visibilitychange',()=>{
  if(document.hidden)pauseWalk();
  else {
    startGeoWatch();
-   void refreshRoutes();
+   checkVisibleCatalog();
  }
 });
 function formatTime(s){if(!isFinite(s))return'00:00';return`${String(Math.floor(s/60)).padStart(2,'0')}:${String(Math.floor(s%60)).padStart(2,'0')}`}
@@ -1313,13 +1314,35 @@ if(walkLocation.resumeId){
  selectedRoute=walkLocation.resumeId;
  void refreshRoutes().then(()=>show(route()?.id===walkLocation.resumeId?'yandex':'routes'));
 }else void refreshRoutes();
-window.addEventListener('online',()=>void refreshRoutes(true));
+// A returning visitor should see new publications without restarting the PWA.
+ // Keep the 5-minute visible-tab polling and coalesce focus/visibility events.
+ let catalogRecheckQueued=false;
+ function requestCatalogCheck(){
+   if(routeListRequest){
+     if(!catalogRecheckQueued){
+       catalogRecheckQueued=true;
+       void routeListRequest.finally(()=>{catalogRecheckQueued=false;return refreshRoutes(true);});
+     }
+     return;
+   }
+   void refreshRoutes(true);
+ }
+ let lastVisibleCatalogCheck=0;
+ function checkVisibleCatalog(){
+   if(document.hidden)return;
+   const now=Date.now();
+   if(now-lastVisibleCatalogCheck<3000)return;
+   lastVisibleCatalogCheck=now;
+   requestCatalogCheck();
+ }
+ window.addEventListener('focus',checkVisibleCatalog);
+ window.addEventListener('pageshow',event=>{if(event.persisted)checkVisibleCatalog();});
+ window.addEventListener('online',requestCatalogCheck);
 // Only the fact of a successful CMS publication is shared, never draft data or tokens.
 const publicationSignalKey='gm-public-publication-change:'+(window.MUSEUM_CMS_CONFIG?.apiBaseUrl||'').trim().replace(/\/+$/,'');
 window.addEventListener('storage',event=>{
  if(event.key!==publicationSignalKey||!event.newValue)return;
- if(routeListRequest)void routeListRequest.finally(()=>refreshRoutes(true));
- else void refreshRoutes(true);
+ requestCatalogCheck();
 });
 window.setInterval(()=>{if(!document.hidden)void refreshRoutes();},300000);
 try{navigator.storage?.persist?.().catch(()=>{});}catch{}
