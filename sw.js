@@ -1,5 +1,5 @@
 const SHELL_PREFIX='gm-public-shell-';
-const SHELL_CACHE=SHELL_PREFIX+'v30';
+const SHELL_CACHE=SHELL_PREFIX+'v31';
 const MEDIA_CACHE='gm-public-images-v1';
 const AUDIO_CACHE='gm-public-audio-v1';
 const ROOT=new URL(self.registration.scope);
@@ -14,7 +14,7 @@ const FILES=[
   "./routes.api.js?v=watercolor-105",
   "./walk.demo.js?v=watercolor-99",
   "./map.yandex.js?v=watercolor-99",
-  "./app.watercolor.js?v=watercolor-106",
+  "./app.watercolor.js?v=watercolor-107",
   "./assets/brand-museum.png",
   "./assets/brand-vtb.png",
   "./assets/instruction-cat.png",

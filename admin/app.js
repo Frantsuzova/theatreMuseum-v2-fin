@@ -1,5 +1,5 @@
 'use strict';
-// CMS v30: тексты и изображения публикуются в PWA; архив маршрутов на 30 дней и снятие с публикации; облачная конфигурация карты после авторизации; независимые опорные точки, импорт GeoJSON из Конструктора Яндекса (линии + маркеры), проверка согласованности; YDB, фотографии по маршрутам/точкам, миниатюры, прогресс и безопасное удаление.
+// CMS v31: тексты и изображения публикуются в PWA; архив маршрутов на 30 дней и снятие с публикации; облачная конфигурация карты после авторизации; независимые опорные точки, импорт GeoJSON из Конструктора Яндекса (линии + маркеры), проверка согласованности; YDB, фотографии по маршрутам/точкам, миниатюры, прогресс и безопасное удаление.
 // Аудио публикуется в PWA. Изображения персонажей хранятся в Object Storage.
 const KEY='museum-cms-prototype-v1';
 const EVENTS_KEY='museum-cms-events-v1';
@@ -198,7 +198,7 @@ async function uploadAudio(file,scope,input){
   const targetId=scope==='route'?'route':owner.id;
   const oldKey=owner.audioMedia?.key;
   const localUrl=URL.createObjectURL(file);
-  pendingPhotoUploads.add(owner);
+  pendingPhotoUploads.add(owner);syncPublicationFooter();
   input.disabled=true;
   setAudioUi(owner,{state:'uploading',progress:0,error:''});
   try{
@@ -413,6 +413,7 @@ async function saveDraftToCloud({refresh=true}={}) {
     return;
   }
   savingDraft = true;
+  syncPublicationFooter();
   notice('Проверяем названия и сохраняем…');
   try {
     // Берём свежий список, чтобы не опираться на устаревшие данные интерфейса.
@@ -464,6 +465,7 @@ async function saveDraftToCloud({refresh=true}={}) {
     return false;
   } finally {
     savingDraft = false;
+    syncPublicationFooter();
   }
 }
 
@@ -472,24 +474,69 @@ async function saveDraftToCloud({refresh=true}={}) {
 // Для предотвращения случайной публикации устаревшей версии сравниваем
 // содержимое редактора с актуальной серверной копией.
 let publishingRoute = false;
+const publicationFailures = new Set();
+// Compare persisted content, not modification timestamps or JSON property order.
+function canonicalContent(value){
+ if(Array.isArray(value))return value.map(canonicalContent);
+ if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonicalContent(value[key])]));
+ return value;
+}
+function sameRouteContent(a,b){return !!a&&!!b&&JSON.stringify(canonicalContent(a))===JSON.stringify(canonicalContent(b));}
+function publishedRow(id,cloud=cloudRoutes){return (cloud.publications||[]).find(row=>routeIdOf(row)===id);}
+function publicationState(r=route()){
+ const row=publishedRow(r?.id),published=!!row;
+ const clean=published&&sameRouteContent(r,parseCloudDocument(row));
+ if(publishingRoute)return {label:'Публикуется…',disabled:true,kind:'busy',published,row};
+ if(savingDraft||pendingPhotoUploads.size)return {label:published?'Обновить публикацию':'Опубликовать маршрут',disabled:true,kind:'busy',published,row};
+ if(clean)return {label:'Опубликовано ✓',disabled:true,kind:'clean',published,row};
+ if(publicationFailures.has(r?.id))return {label:'Повторить публикацию',disabled:false,kind:'error',published,row};
+ return {label:published?'Обновить публикацию':'Опубликовать маршрут',disabled:false,kind:'dirty',published,row};
+}
+function syncPublicationFooter(){
+ const container=document.querySelector('[data-publication-footer]');
+ if(!container)return;
+ const state=publicationState();
+ const control=container.querySelector('[data-action="publish"]');
+ control.textContent=state.label;control.disabled=state.disabled;
+ control.className='btn '+(state.kind==='clean'?'published-confirmed':state.kind==='busy'?'':'primary');
+ container.querySelector('[data-publication-status]').textContent=publicationStatus(state);
+ container.querySelector('[data-publication-date]').textContent=publicationDate(state);
+ container.querySelector('[data-publication-heading]').textContent=state.published?'Обновление публикации':'Публикация маршрута';
+}
+function publicationStatus(state){
+ if(state.kind==='clean')return 'Текущая версия опубликована. Новых изменений нет.';
+ if(state.kind==='error')return 'Публикация не подтверждена. Проверьте сообщение об ошибке и повторите.';
+ if(publishingRoute)return 'Сохраняем и публикуем маршрут…';
+ if(savingDraft)return 'Сохраняем черновик…';
+ if(pendingPhotoUploads.size)return 'Дождитесь окончания загрузки медиафайлов.';
+ return state.published?'Есть неопубликованные изменения. Будет обновлён весь маршрут, включая точки.':'После публикации сохранённая версия станет доступна посетителям PWA.';
+}
+function publicationDate(state){
+ if(!state.published)return '';
+ return 'Последняя публикация: '+(state.row.published_at?formatRouteDate(state.row.published_at):'подтверждена, время недоступно')+(state.row.published_at?' (МСК)':'');
+}
 // A same-origin PWA can check published content immediately after a CMS operation.
 function notifyPublicCatalog(){
  try{localStorage.setItem('gm-public-publication-change:'+API_BASE.trim().replace(/\/+$/,''),Date.now()+':'+uid());}catch{}
 }
 async function publishRouteToCloud() {
   const r = route();
-  if (!r || publishingRoute || savingDraft) return;
+  if (!r || publishingRoute || savingDraft || publicationState(r).kind==='clean') return;
   if (pendingPhotoUploads.size) { notice('Дождитесь окончания загрузки медиафайлов перед публикацией.'); return; }
   if (authState !== 'authenticated' || !sessionToken) {
     notice('Сессия истекла. Войдите снова.');
     return;
   }
   if (!API_BASE) { notice('Адрес API не настроен.'); return; }
+  publishingRoute = true;
+  publicationFailures.delete(r.id);
+  syncPublicationFooter();
+  try {
   const needsSave=pendingRouteIds.has(r.id) || savedSnapshots.get(r.id) !== JSON.stringify(r);
   if (needsSave) {
     if (!confirm('Есть несохранённые изменения. Сначала сохранить черновик всего маршрута в YDB, а затем '+(isPublishedRoute(r.id)?'обновить публикацию':'опубликовать маршрут')+'?')) return;
     const saved=await saveDraftToCloud({refresh:false});
-    if (!saved) return;
+    if (!saved) {publicationFailures.add(r.id);return;}
   }
   if (!r.name?.trim()) { notice('Укажите название маршрута.'); return; }
   if (!Array.isArray(r.points) || r.points.length === 0) {
@@ -527,9 +574,7 @@ async function publishRouteToCloud() {
     }
   }
 
-  publishingRoute = true;
   notice('Проверяем актуальный черновик в YDB…');
-  try {
     const cloud = await fetchCloudRoutesForValidation();
     const serverRow = cloud.drafts.find(row =>
       String(unwrapYdb(row?.route_id) ?? '') === r.id
@@ -539,7 +584,7 @@ async function publishRouteToCloud() {
     }
     const serverDraft = parseCloudDocument(serverRow);
     if (!serverDraft) throw new Error('Не удалось прочитать черновик в YDB.');
-    if (JSON.stringify(serverDraft) !== JSON.stringify(r)) {
+    if (!sameRouteContent(serverDraft,r)) {
       throw new Error('Есть несохранённые изменения или черновик обновлён на другом устройстве. Проверьте данные и сохраните актуальную версию перед публикацией.');
     }
     const updating=isPublishedRoute(r.id,cloud);
@@ -567,15 +612,22 @@ async function publishRouteToCloud() {
       };
       throw new Error(messages[answer?.error] || 'Сервер не подтвердил публикацию (HTTP ' + response.status + ').');
     }
-    cloudRoutesState='idle';
-    void loadCloudRoutes();
+    // Server confirmed publication. Keep the confirmed snapshot even if refreshing the list fails.
+    cloudRoutes.publications=[...(cloudRoutes.publications||[]).filter(row=>routeIdOf(row)!==r.id),
+      {route_id:r.id,content_json:JSON.stringify(serverDraft)}];
     notifyPublicCatalog();
+    cloudRoutesState='idle';
+    await loadCloudRoutes();
+    publicationFailures.delete(r.id);
     notice(updating?'Публикация обновлена. Посетители увидят изменения при синхронизации PWA.':'Маршрут опубликован. Посетители увидят его при обновлении PWA.');
   } catch (error) {
+    publicationFailures.add(r.id);
     console.error('Ошибка публикации маршрута:', error);
     notice('Не удалось опубликовать: ' + (error?.message || 'ошибка сети'));
   } finally {
     publishingRoute=false;
+    syncPublicationFooter();
+    if(screen==='route'||screen==='point')render();
   }
 }
 
@@ -720,7 +772,7 @@ async function logout(){
 }
 
 // Изменения маршрута не записываются в localStorage: только явно в YDB.
-const persist=()=>{};
+const persist=()=>{syncPublicationFooter();};
 function routeHasChanges(){
   const r=route();
   return !!r && (pendingRouteIds.has(r.id) || savedSnapshots.get(r.id)!==JSON.stringify(r));
@@ -758,7 +810,8 @@ function isPublishedRoute(id,cloud=cloudRoutes){
  return !!id && (cloud.publications||[]).some(row=>routeIdOf(row)===id);
 }
 function publicationFooter(published){
- return `<div class="footerbar editor-footer publish-footer"><div><strong>${published?'Обновление публикации':'Публикация маршрута'}</strong><p class="muted">${published?'Опубликует все текущие изменения маршрута, включая изменения всех точек.':'После публикации сохранённая версия станет доступна посетителям PWA.'}</p></div><div class="actions">${button(published?'Обновить публикацию':'Опубликовать маршрут','publish','primary')}</div></div>`;
+ const state=publicationState(),cls=state.kind==='clean'?'published-confirmed':state.kind==='busy'?'':'primary';
+ return `<div class="footerbar editor-footer publish-footer" data-publication-footer><div><strong data-publication-heading>${published?'Обновление публикации':'Публикация маршрута'}</strong><p class="muted" data-publication-status role="status">${escapeHTML(publicationStatus(state))}</p><p class="muted" data-publication-date>${escapeHTML(publicationDate(state))}</p></div><div class="actions"><button type="button" class="btn ${cls}" data-action="publish" ${state.disabled?'disabled':''}>${state.label}</button></div></div>`;
 }
 function editorFooter(isPoint=false){
  const next={main:['about','Сохранить и перейти к контексту'],about:['walk','Сохранить и перейти к пешеходному пути'],walk:['points','Сохранить и перейти к точкам']}[tab];
@@ -798,7 +851,7 @@ function render(){destroyEditorWalkMap();const app=$('#app');
   if(authState!=='authenticated'){app.innerHTML=loginView();return;}
 if(screen==='events'){app.innerHTML=eventsList();return}if(screen==='event'){const e=event();if(!e){screen='events';render();return}app.innerHTML=eventEditor(e);return} if(screen==='home'){app.innerHTML=`<div class="shell"><h2>Редактор материалов</h2><p class="sub">Выберите раздел для редактирования.</p><div class="two"><div class="panel"><h3>Маршруты</h3><p class="sub">Точки, истории, фотографии и аудиоспектакли.</p>${button('Открыть маршруты','routes','primary')}</div><div class="panel"><h3>Афиша</h3><p class="sub">Мероприятия, даты, площадки и ссылки.</p>${button('Открыть афишу','events','primary')}</div></div></div>`;return}
 if(screen==='routes'){
- app.innerHTML=`<div class="shell"><div class="crumb"><button data-action="home">Главная</button> / Маршруты</div><div class="toolbar"><div><h2>Маршруты</h2><p class="sub">CMS v30 · материалы сохраняются в YDB</p></div>${button('＋ Новый маршрут','new-route','primary')}</div>${cloudRoutesPanel()}<div class="footerbar"><span class="muted">Старые локальные черновики скрыты и не используются. Резервный архив не удалён.</span><div class="actions">${legacyRoutes.length?button('Экспорт старого архива (JSON)','export-legacy'):''}</div></div></div>`;
+ app.innerHTML=`<div class="shell"><div class="crumb"><button data-action="home">Главная</button> / Маршруты</div><div class="toolbar"><div><h2>Маршруты</h2><p class="sub">CMS v31 · материалы сохраняются в YDB</p></div>${button('＋ Новый маршрут','new-route','primary')}</div>${cloudRoutesPanel()}<div class="footerbar"><span class="muted">Старые локальные черновики скрыты и не используются. Резервный архив не удалён.</span><div class="actions">${legacyRoutes.length?button('Экспорт старого архива (JSON)','export-legacy'):''}</div></div></div>`;
  return;
 }
 const r=route();if(!r){screen='routes';render();return}
@@ -883,7 +936,7 @@ async function uploadPointPhoto(file,photo,inputElement){
     notice('Выберите JPG/JPEG размером от 1 байта до 10 МБ.');inputElement.value='';return;
   }
   const previousKey=photo.key;
-  pendingPhotoUploads.add(photo);
+  pendingPhotoUploads.add(photo);syncPublicationFooter();
   inputElement.disabled=true;
   setUploadUi(photo,{state:'uploading',progress:0,error:''});
   const localUrl=URL.createObjectURL(file);
@@ -953,7 +1006,7 @@ async function uploadCastPhoto(file,person,field,inputElement){
  if(!person.id)person.id=uid();
  const ownerId='cast-'+person.id;
  const previousKey=photo.key;
- pendingPhotoUploads.add(photo);inputElement.disabled=true;
+ pendingPhotoUploads.add(photo);syncPublicationFooter();inputElement.disabled=true;
  setUploadUi(photo,{state:'uploading',progress:0,error:''});
  const localUrl=URL.createObjectURL(file);
  try{
@@ -1539,6 +1592,7 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
   if(authState!=='authenticated')return;
+  if((savingDraft||publishingRoute)&&(e.target.dataset.audioFile||e.target.dataset.file||e.target.hasAttribute('data-walk-geojson'))){e.target.value='';notice('Дождитесь завершения операции с YDB.');return;}
   if(e.target.hasAttribute('data-coordinates')){
     const p=point();if(!p)return;
     if(!e.target.value.trim()){p.latitude='';p.longitude='';persist();e.target.setCustomValidity('');const details=document.querySelector('[data-anchor-details]');if(details)details.innerHTML=anchorEditor(route(),p);return;}
