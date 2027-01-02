@@ -93,7 +93,25 @@
     }));
   }
 
-  function readPoints(points, hasWalkLine, urls) {
+  function audioRef(media, routeId, owner) {
+    const key = media?.key;
+    return /^[\w-]{1,100}$/.test(routeId) && /^[\w-]{1,100}$/.test(owner) &&
+      typeof key === 'string' && key.startsWith('routes/' + routeId + '/audio/' + owner + '/') &&
+      /^[0-9a-f-]{36}\.(mp3|m4a|ogg)$/i.test(key.split('/').at(-1)) && key.split('/').length === 5;
+  }
+  function readAudio(doc, urls, routeId, owner) {
+    const media = doc?.audioMedia;
+    if (!audioRef(media, routeId, owner)) return {audio:'',audioKey:'',audioTitle:''};
+    const src = imageUrl(media, urls);
+    const audio = src && new URL(src).pathname.endsWith('/' + media.key) ? src : '';
+    return {audio,audioKey:media.key,audioTitle:text(doc.audioTitle)};
+  }
+  function audioRefs(doc) {
+    if (!doc) return [];
+    return [[doc,'route'], ...(Array.isArray(doc.points)?doc.points.filter(p=>p?.id && p.id!=='route').map(p=>[p,p.id]):[])]
+      .filter(([owner,id])=>audioRef(owner.audioMedia,doc.id,id));
+  }
+  function readPoints(points, hasWalkLine, urls, routeId) {
     if (points == null || (Array.isArray(points) && points.length === 0)) return null;
     if (!Array.isArray(points)) throw new Error('Invalid public points list');
 
@@ -119,6 +137,7 @@
           accent: paragraphs(point.accent), quote: text(point.quote), credit: text(point.quoteCredit),
           fact: paragraphs(point.fact), ...readContext(point)},
         images: readImages(point.photos, urls, name),
+        ...(id==='route'?{}:readAudio(point, urls, routeId, id)),
       };
     });
   }
@@ -138,6 +157,7 @@
       intro: text(document.intro),
       context: text(document.context),
       cast: readCast(document.cast, urls),
+      ...readAudio(document, urls, id, 'route'),
       walkGeometry: null,
       walkUnavailable: false,
     };
@@ -149,7 +169,7 @@
       }
     }
     try {
-      return { ...route, points: readPoints(document.points, Boolean(route.walkGeometry), urls), pointsUnavailable: false };
+      return { ...route, points: readPoints(document.points, Boolean(route.walkGeometry), urls, id), pointsUnavailable: false };
     } catch {
       return { ...route, points: null, pointsUnavailable: true };
     }
@@ -157,6 +177,7 @@
 
   // Only public material, scoped to this installation/API. Never store editor tokens.
   const MEDIA_CACHE = 'gm-public-images-v1';
+  const AUDIO_CACHE = 'gm-public-audio-v1';
   const DB_NAME = 'gm-public-content-v1';
   let dbPromise, memorySnapshot = null, loaded = false, syncPromise, prefetchPromise, queuedMedia;
   const snapshotKey = () => window.location.pathname.replace(/index\.html$/, '') + '|' + apiBase();
@@ -243,6 +264,56 @@
     })().catch(() => {}).finally(() => { prefetchPromise = null; if(queuedMedia){const next=queuedMedia;queuedMedia=null;void prefetchMedia(next);} });
     return prefetchPromise;
   }
+  function publicAudioKey(src) {
+    try {
+      const u = new URL(src);
+      if (u.protocol !== 'https:' || u.hostname !== 'storage.yandexcloud.net' ||
+          !/^\/[^/]+\/routes\/[\w-]+\/audio\/[\w-]+\/[0-9a-f-]{36}\.(mp3|m4a|ogg)$/i.test(u.pathname)) return null;
+      u.search = ''; u.hash = ''; return u.href;
+    } catch { return null; }
+  }
+  function audioSources(items) {
+    const urls = new Map();
+    for (const r of items) for (const owner of [r,...(r.points||[])]) {
+      const key = publicAudioKey(owner.audio);
+      if (key) urls.set(key,owner.audio);
+    }
+    return [...urls];
+  }
+  let audioPrefetch, queuedAudio;
+  async function missingAudio(items) {
+    const all = audioSources(items);
+    try {
+      const cache = await caches.open(AUDIO_CACHE);
+      const checks = await Promise.all(all.map(async entry => await cache.match(entry[0]) ? null : entry));
+      return checks.filter(Boolean);
+    } catch { return all; }
+  }
+  function prefetchAudio(items) {
+    if (audioPrefetch) {queuedAudio=items;return audioPrefetch;}
+    audioPrefetch = (async()=>{
+      const missing = await missingAudio(items);
+      if (!missing.length) return;
+      const cache = await caches.open(AUDIO_CACHE);
+      for (const [key,src] of missing) {
+        const aborter = new AbortController();
+        const timer = setTimeout(()=>aborter.abort(),300000);
+        try {
+          if (await cache.match(key)) continue;
+          const response = await fetch(src,{mode:'cors',credentials:'omit',signal:aborter.signal});
+          if (response.status===200 && /^(audio\/|application\/ogg)/i.test(response.headers.get('content-type')||'')) await cache.put(key,response);
+        } catch {} finally {clearTimeout(timer);}
+      }
+    })().catch(()=>{}).finally(()=>{
+      audioPrefetch=null;
+      if(queuedAudio){const next=queuedAudio;queuedAudio=null;void prefetchAudio(next);}
+    });
+    return audioPrefetch;
+  }
+  async function audioCached(src) {
+    const key=publicAudioKey(src);
+    try {return !!key && !!await (await caches.open(AUDIO_CACHE)).match(key);} catch {return false;}
+  }
   function missingSignatures(rows) {
     // A transient signing failure must be retried even if content has not changed.
     for (const row of rows) {
@@ -254,6 +325,7 @@
         (key.startsWith('routes/' + doc.id + '/images/') || key.startsWith('media/images/')) &&
         /\/[0-9a-f-]{36}\.(?:jpg|png|webp)$/i.test(key);
       if (media.some(m => allowed(m?.key) && !imageUrl(m,row.media_urls || {}))) return true;
+      if (audioRefs(doc).some(([owner,id])=>!readAudio(owner,row.media_urls||{},doc.id,id).audio)) return true;
     }
     return false;
   }
@@ -261,7 +333,8 @@
     const previous = await readSnapshot();
     // Refresh signed URLs when a file is missing, but never re-download cached files.
     const missing = previous ? await missingMedia(previous.items) : [];
-    const needSignatures = !previous || previous.missingSignatures || (missing.length && !prefetchPromise);
+    const audioMissing = previous && !audioPrefetch ? await missingAudio(previous.items) : [];
+    const needSignatures = !previous || previous.format!==2 || previous.missingSignatures || (missing.length && !prefetchPromise) || audioMissing.length;
     const known = previous?.version && !needSignatures ? '?knownVersion=' + encodeURIComponent(previous.version) : '';
     const response = await fetch(apiBase() + '/v1/routes' + known, {cache:'no-store', credentials:'omit', signal});
     if (!response.ok) throw new Error('Public API unavailable');
@@ -280,15 +353,20 @@
           ...(Array.isArray(doc?.points) ? doc.points : []).flatMap(p=>Array.isArray(p.photos)?p.photos:[])];
         row.media_urls ||= {};
         for (const m of media) if (m?.key && !imageUrl(m,row.media_urls) && imageUrl(m,old)) row.media_urls[m.key] = old[m.key];
+        for (const [owner,id] of audioRefs(doc)) {
+          const key=owner.audioMedia.key;
+          if (!readAudio(owner,row.media_urls,doc.id,id).audio && readAudio(owner,old,doc.id,id).audio) row.media_urls[key]=old[key];
+        }
       }
     }
     const normalized = signatureError ? await normalizeRoutes(body.routes) : items;
     // v1.6 compatibility (no version) avoids data loss during staggered deployment.
     const version = typeof body.version === 'string' ? body.version : null;
     const identity = version || JSON.stringify(body.routes.map(r => [r.route_id, readPublishedDocument(r)]));
-    const snapshot = {version, identity, items:normalized, rows:body.routes, missingSignatures:signatureError};
+    const snapshot = {format:2, version, identity, items:normalized, rows:body.routes, missingSignatures:signatureError};
     await writeSnapshot(snapshot);
     void prefetchMedia(normalized);
+    void prefetchAudio(normalized);
     return snapshot;
   }
   window.readMuseumSnapshot = readSnapshot;
@@ -297,6 +375,8 @@
     return syncPromise;
   };
   window.prefetchMuseumMedia = prefetchMedia;
+  window.prefetchMuseumAudio = prefetchAudio;
+  window.museumAudioCached = audioCached;
 
   window.loadMuseumRoutes = loadMuseumRoutes;
   window.loadMuseumMapConfig = loadMuseumMapConfig;

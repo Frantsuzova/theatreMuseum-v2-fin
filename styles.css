@@ -11872,3 +11872,22 @@ body.walk-wide #yandexScreen #pointSheet:not(.closed){max-height:calc(100% - var
 #routeDetailSubtitle[hidden],#routeDetailModal .route-context-section[hidden],#routeDetailModal .route-cast-section[hidden],#routeDetailModal .route-audio-note[hidden],#pointSheet .point-summary[hidden],#pointSheet #mapPointText[hidden],#pointSheet #pointReadMore[hidden],#pointSheet #openPointStory[hidden],#pointSheet .audio-heading[hidden],#pointSheet .audio-player[hidden]{display:none!important}
 
 #routeDetailLong[hidden]{display:none!important}
+
+/* v30 — retain the approved audio controls; use geometric, font-independent icons. */
+#pointSheet .audio-heading{flex-wrap:wrap}
+#pointSheet #audioActTitle{font-size:12px;font-weight:550;letter-spacing:normal;text-transform:none;overflow-wrap:anywhere;min-width:0}
+#pointSheet #audioActTitle[hidden]{display:none!important}
+#routeDetailModal .route-full-play{position:relative}
+#routeDetailModal .route-full-play span{display:none!important}
+#pointSheet .audio-play::before,#routeDetailModal .route-full-play::before{
+ content:"";position:absolute;left:50%!important;top:50%!important;
+ width:12px!important;height:16px!important;border:0!important;
+ background:#fff8ed!important;transform:translate(-42%,-50%)!important;
+ clip-path:polygon(0 0,100% 50%,0 100%);
+}
+#routeDetailModal .route-full-play::before{width:18px!important;height:22px!important}
+#pointSheet .audio-play.playing::before,#routeDetailModal .route-full-play.playing::before{
+ transform:translate(-50%,-50%)!important;clip-path:none;
+ background:linear-gradient(to right,#fff8ed 0 34%,transparent 34% 66%,#fff8ed 66% 100%)!important;
+ border-radius:1px;
+}
